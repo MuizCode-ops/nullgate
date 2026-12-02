@@ -1,5 +1,8 @@
 use crate::data::Candle;
-use crate::engine::{evaluate_positions, objective_score, run_backtest, BacktestConfig, BacktestMetrics};
+use crate::engine::{
+    buy_and_hold_benchmark, evaluate_positions, objective_score, run_backtest, BacktestConfig,
+    BacktestMetrics,
+};
 use crate::strategy::{generate_positions, sweep_grid, StrategyKind, StrategyParams};
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
@@ -38,6 +41,9 @@ pub struct Gate3Result {
     pub folds: usize,
     pub oos_metrics: BacktestMetrics,
     pub oos_equity: Vec<f64>,
+    pub oos_buy_hold_return_pct: f64,
+    pub oos_buy_hold_equity: Vec<f64>,
+    pub oos_timestamps_ms: Vec<i64>,
     pub oos_candles: Vec<Candle>,
     pub oos_positions: Vec<i8>,
     pub reason: String,
@@ -317,6 +323,8 @@ pub fn run_four_gates(
     };
 
     let oos_slice = &candles[train_bars..];
+    let (oos_bh_pct, oos_bh_eq) = buy_and_hold_benchmark(oos_slice);
+    let oos_timestamps_ms: Vec<i64> = oos_slice.iter().map(|c| c.timestamp_ms).collect();
     let chart_keep = oos_slice.len().min(120);
     let chart_start = oos_slice.len().saturating_sub(chart_keep);
     let gate3 = Gate3Result {
@@ -325,6 +333,9 @@ pub fn run_four_gates(
         folds,
         oos_metrics: wf_metrics,
         oos_equity: wf_equity,
+        oos_buy_hold_return_pct: oos_bh_pct,
+        oos_buy_hold_equity: oos_bh_eq,
+        oos_timestamps_ms,
         oos_candles: oos_slice[chart_start..].to_vec(),
         oos_positions: wf_positions[chart_start..].to_vec(),
         reason: g3_reason,

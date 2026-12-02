@@ -1,6 +1,7 @@
 use crate::data::Candle;
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,9 +39,7 @@ impl StrategyKind {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct StrategyParams {
     pub kind: StrategyKind,
-    /// Primary parameter (e.g., fast EMA, Donchian entry lookback, Z-score lookback, RSI period)
     pub p1: usize,
-    /// Secondary parameter (e.g., slow EMA, Donchian exit lookback, Z-score threshold * 10, RSI threshold)
     pub p2: usize,
 }
 
@@ -49,13 +48,14 @@ impl fmt::Display for StrategyParams {
         match self.kind {
             StrategyKind::Ema => write!(f, "EMA({}/{})", self.p1, self.p2),
             StrategyKind::Donchian => write!(f, "Donchian({}/{})", self.p1, self.p2),
-            StrategyKind::Zscore => write!(f, "ZScore(len={}, z={:.1})", self.p1, self.p2 as f64 / 10.0),
+            StrategyKind::Zscore => {
+                write!(f, "ZScore(len={}, z={:.1})", self.p1, self.p2 as f64 / 10.0)
+            }
             StrategyKind::Rsi => write!(f, "RSI(len={}, band={})", self.p1, self.p2),
         }
     }
 }
 
-/// Default parameter sweep grid for Gate 1 plateau checks and Gate 2/3/4 re-optimization.
 pub fn sweep_grid(kind: StrategyKind) -> Vec<StrategyParams> {
     let mut grid = Vec::new();
     match kind {
@@ -112,7 +112,7 @@ pub fn sweep_grid(kind: StrategyKind) -> Vec<StrategyParams> {
 }
 
 /// Generates per-bar target positions (-1 short, 0 flat, +1 long) strictly without lookahead:
-/// position[t] is decided using candles[0..=t] and earns the return from close[t] -> close[t+1].
+/// `position[t]` depends only on `candles[0..=t]` and earns `ln(close[t+1] / close[t])`.
 pub fn generate_positions(candles: &[Candle], params: StrategyParams) -> Vec<i8> {
     let n = candles.len();
     if n < 2 {
@@ -149,35 +149,73 @@ fn ema_positions(candles: &[Candle], fast: usize, slow: usize) -> Vec<i8> {
     pos
 }
 
+/// O(N) Donchian channel breakout using monotonic deques for sliding highs & lows.
 fn donchian_positions(candles: &[Candle], entry_len: usize, exit_len: usize) -> Vec<i8> {
     let n = candles.len();
     let mut pos = vec![0i8; n];
     let entry_len = entry_len.max(3);
     let exit_len = exit_len.max(2).min(entry_len);
+    if n <= entry_len {
+        return pos;
+    }
+
+    let mut e_hi: VecDeque<usize> = VecDeque::with_capacity(entry_len + 1);
+    let mut e_lo: VecDeque<usize> = VecDeque::with_capacity(entry_len + 1);
+    let mut x_hi: VecDeque<usize> = VecDeque::with_capacity(exit_len + 1);
+    let mut x_lo: VecDeque<usize> = VecDeque::with_capacity(exit_len + 1);
+
+    let push_max = |dq: &mut VecDeque<usize>, idx: usize, val: f64| {
+        while let Some(&back) = dq.back() {
+            if candles[back].high <= val {
+                dq.pop_back();
+            } else {
+                break;
+            }
+        }
+        dq.push_back(idx);
+    };
+    let push_min = |dq: &mut VecDeque<usize>, idx: usize, val: f64| {
+        while let Some(&back) = dq.back() {
+            if candles[back].low >= val {
+                dq.pop_back();
+            } else {
+                break;
+            }
+        }
+        dq.push_back(idx);
+    };
+
+    // Seed initial [0..entry_len) window strictly before bar `entry_len`
+    for i in 0..entry_len {
+        push_max(&mut e_hi, i, candles[i].high);
+        push_min(&mut e_lo, i, candles[i].low);
+        if i + exit_len >= entry_len {
+            push_max(&mut x_hi, i, candles[i].high);
+            push_min(&mut x_lo, i, candles[i].low);
+        }
+    }
+
     let mut cur = 0i8;
-
     for t in entry_len..n {
-        let mut entry_hi = f64::NEG_INFINITY;
-        let mut entry_lo = f64::INFINITY;
-        for c in &candles[(t - entry_len)..t] {
-            if c.high > entry_hi {
-                entry_hi = c.high;
-            }
-            if c.low < entry_lo {
-                entry_lo = c.low;
-            }
+        let e_start = t - entry_len;
+        let x_start = t - exit_len;
+        while e_hi.front().is_some_and(|&i| i < e_start) {
+            e_hi.pop_front();
+        }
+        while e_lo.front().is_some_and(|&i| i < e_start) {
+            e_lo.pop_front();
+        }
+        while x_hi.front().is_some_and(|&i| i < x_start) {
+            x_hi.pop_front();
+        }
+        while x_lo.front().is_some_and(|&i| i < x_start) {
+            x_lo.pop_front();
         }
 
-        let mut exit_hi = f64::NEG_INFINITY;
-        let mut exit_lo = f64::INFINITY;
-        for c in &candles[(t - exit_len)..t] {
-            if c.high > exit_hi {
-                exit_hi = c.high;
-            }
-            if c.low < exit_lo {
-                exit_lo = c.low;
-            }
-        }
+        let entry_hi = candles[*e_hi.front().unwrap()].high;
+        let entry_lo = candles[*e_lo.front().unwrap()].low;
+        let exit_hi = candles[*x_hi.front().unwrap()].high;
+        let exit_lo = candles[*x_lo.front().unwrap()].low;
 
         let close = candles[t].close;
         if close > entry_hi {
@@ -190,34 +228,50 @@ fn donchian_positions(candles: &[Candle], entry_len: usize, exit_len: usize) -> 
             cur = 0;
         }
         pos[t] = cur;
+
+        // Add bar `t` for subsequent bars (strictly no lookahead)
+        push_max(&mut e_hi, t, candles[t].high);
+        push_min(&mut e_lo, t, candles[t].low);
+        push_max(&mut x_hi, t, candles[t].high);
+        push_min(&mut x_lo, t, candles[t].low);
     }
+
     pos
 }
 
+/// O(N) rolling Z-score mean reversion using incremental sum & sum-of-squares.
 fn zscore_positions(candles: &[Candle], lookback: usize, entry_z: f64) -> Vec<i8> {
     let n = candles.len();
     let mut pos = vec![0i8; n];
     let lb = lookback.max(5);
-    let mut cur = 0i8;
+    if n <= lb {
+        return pos;
+    }
 
+    let mut sum = 0.0_f64;
+    let mut sum_sq = 0.0_f64;
+    for c in candles.iter().take(lb) {
+        sum += c.close;
+        sum_sq += c.close * c.close;
+    }
+
+    let lb_f = lb as f64;
+    let mut cur = 0i8;
     for t in lb..n {
-        let slice = &candles[(t - lb + 1)..=t];
-        let mean = slice.iter().map(|c| c.close).sum::<f64>() / lb as f64;
-        let var = slice
-            .iter()
-            .map(|c| {
-                let d = c.close - mean;
-                d * d
-            })
-            .sum::<f64>()
-            / lb as f64;
+        let entering = candles[t].close;
+        let leaving = candles[t - lb].close;
+        sum += entering - leaving;
+        sum_sq += entering * entering - leaving * leaving;
+
+        let mean = sum / lb_f;
+        let var = ((sum_sq / lb_f) - mean * mean).max(0.0);
         let std = var.sqrt();
         if std > 1e-12 {
-            let z = (candles[t].close - mean) / std;
+            let z = (entering - mean) / std;
             if z <= -entry_z {
-                cur = 1; // Oversold -> mean-revert long
+                cur = 1;
             } else if z >= entry_z {
-                cur = -1; // Overbought -> mean-revert short
+                cur = -1;
             } else if (cur == 1 && z >= 0.0) || (cur == -1 && z <= 0.0) {
                 cur = 0;
             }
@@ -273,4 +327,62 @@ fn rsi_positions(candles: &[Candle], period: usize, band: f64) -> Vec<i8> {
         pos[t] = cur;
     }
     pos
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_candles(n: usize) -> Vec<Candle> {
+        let mut out = Vec::with_capacity(n);
+        let mut price = 100.0_f64;
+        for i in 0..n {
+            let wave = ((i as f64) * 0.23).sin() * 2.5 + ((i as f64) * 0.07).cos() * 4.0;
+            let open = price;
+            let close = (100.0 + wave + (i as f64) * 0.05).max(10.0);
+            let high = open.max(close) + 1.2;
+            let low = (open.min(close) - 1.2).max(1.0);
+            out.push(Candle {
+                timestamp_ms: i as i64 * 14_400_000,
+                open,
+                high,
+                low,
+                close,
+                volume: 500.0 + (i % 10) as f64 * 25.0,
+            });
+            price = close;
+        }
+        out
+    }
+
+    #[test]
+    fn zero_lookahead_bias_all_strategies() {
+        let base = sample_candles(220);
+        let cutoff = 140;
+        let mut mutated = base.clone();
+        for c in &mut mutated[(cutoff + 1)..] {
+            c.open *= 5.0;
+            c.high *= 6.0;
+            c.low *= 0.2;
+            c.close *= 4.5;
+        }
+
+        let cases = [
+            StrategyParams { kind: StrategyKind::Ema, p1: 12, p2: 36 },
+            StrategyParams { kind: StrategyKind::Donchian, p1: 20, p2: 10 },
+            StrategyParams { kind: StrategyKind::Zscore, p1: 20, p2: 16 },
+            StrategyParams { kind: StrategyKind::Rsi, p1: 14, p2: 30 },
+        ];
+
+        for params in cases {
+            let p_base = generate_positions(&base, params);
+            let p_mut = generate_positions(&mutated, params);
+            assert_eq!(
+                p_base[..=cutoff],
+                p_mut[..=cutoff],
+                "Lookahead detected in {}",
+                params
+            );
+        }
+    }
 }

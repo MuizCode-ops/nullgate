@@ -3,9 +3,11 @@
 [![CI](https://github.com/MuizCode-ops/nullgate/actions/workflows/ci.yml/badge.svg)](https://github.com/MuizCode-ops/nullgate/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-A parallel **Rust deterministic backtesting**, **4-gate Monte Carlo permutation validation engine**, **live paper trader**, and **MCP server** for AI-assisted quantitative strategy research.
+A parallel **Rust deterministic backtesting**, **4-gate Monte Carlo permutation validation engine**, **multi-coin scanner**, **live paper trader**, and **MCP server** for AI-assisted quantitative strategy research.
 
-> **Why `nullgate`?** Optimization always finds lucky winners on historical data—and LLMs hallucinate when asked to calculate backtests directly. `nullgate` enforces a strict division of labor: AI agents propose hypotheses and review verdicts over MCP, while a deterministic, multi-core Rust engine (`rayon`) executes every backtest and kills overfitted strategies using Timothy Masters–style bar-permutation hypothesis tests.
+![nullgate Quant Lab Dashboard](docs/dashboard.jpg)
+
+> **Why `nullgate`?** Optimization always finds lucky winners on historical data—and LLMs hallucinate when asked to calculate backtests directly. `nullgate` enforces a strict division of labor: AI agents propose hypotheses and review verdicts over MCP, while a deterministic, multi-core Rust engine (`rayon`) executes `O(N)` indicators and kills overfitted strategies using 1,200+ parallel bar-permutation hypothesis tests in seconds (~4.75s for 5,000 bars on GitHub Actions).
 
 ---
 
@@ -46,8 +48,11 @@ Go to the **Actions** tab → **Cloud Strategy Research** → **Run workflow**, 
 # Single deterministic backtest
 cargo run --release -- backtest --symbol BTC --interval 4h --days 730 --strategy ema --p1 20 --p2 50
 
-# Full 4-gate Monte Carlo validation + HTML dashboard
+# Full 4-gate Monte Carlo validation + interactive HTML dashboard (with Buy & Hold alpha)
 cargo run --release -- validate --symbol BTC --interval 4h --days 1095 --strategy donchian --report btc_report.html
+
+# Multi-coin parallel scan across 6 markets + multi-coin orbital dashboard
+cargo run --release -- scan --symbols BTC,ETH,SOL,BNB,DOGE,ADA --interval 4h --strategy ema --report scan_report.html
 
 # Live paper trading on Hyperliquid public mid prices (with 3% daily loss kill switch)
 cargo run --release -- paper --symbol BTC --interval 15m --strategy ema --p1 20 --p2 50 --capital 1000 --max-daily-loss-pct 3.0

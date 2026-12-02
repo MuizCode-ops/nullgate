@@ -1,8 +1,25 @@
 use crate::data::Candle;
 use crate::gates::ValidationReport;
 use anyhow::Result;
+use chrono::DateTime;
+use serde_json::json;
 use std::fs;
 use std::path::Path;
+
+const DESK_CSS: &str = include_str!("assets/desk.css");
+const DESK_JS: &str = include_str!("assets/desk.js");
+
+fn fmt_date_short(ts_ms: i64) -> String {
+    DateTime::from_timestamp_millis(ts_ms)
+        .map(|dt| dt.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| "N/A".to_string())
+}
+
+fn fmt_datetime(ts_ms: i64) -> String {
+    DateTime::from_timestamp_millis(ts_ms)
+        .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string())
+        .unwrap_or_else(|| "N/A".to_string())
+}
 
 pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
     let verdict_tag = if report.overall_passed {
@@ -22,9 +39,14 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
     .filter(|&&p| p)
     .count();
     let pass_bar_pct = (gates_passed as f64 / 4.0) * 100.0;
+    let alpha_pct = report.gate3.oos_metrics.total_return_pct - report.gate3.oos_buy_hold_return_pct;
 
     let candle_svg = build_candlestick_svg(&report.gate3.oos_candles, &report.gate3.oos_positions);
-    let eq_svg = build_equity_svg(&report.gate3.oos_equity);
+    let eq_svg = build_equity_svg(
+        &report.gate3.oos_equity,
+        &report.gate3.oos_buy_hold_equity,
+        &report.gate3.oos_timestamps_ms,
+    );
     let g2_hist = build_histogram_svg(&report.gate2.permuted_sharpes, report.gate2.real_sharpe);
     let g4_hist = build_histogram_svg(&report.gate4.permuted_sharpes, report.gate4.real_wf_sharpe);
 
@@ -42,11 +64,7 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
 
     let mut right_rows = String::new();
     for (idx, m) in report.gate1.sweep.iter().take(5).enumerate() {
-        let ret_cls = if m.total_return_pct >= 0.0 {
-            "pass"
-        } else {
-            "fail"
-        };
+        let ret_cls = if m.total_return_pct >= 0.0 { "pass" } else { "fail" };
         let rank_cls = if idx == 0 { "teal" } else { "muted-pill" };
         right_rows.push_str(&format!(
             "<div class='cand-row'>\
@@ -72,11 +90,7 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
 
     let mut sweep_rows = String::new();
     for m in report.gate1.sweep.iter().take(15) {
-        let ret_cls = if m.total_return_pct >= 0.0 {
-            "pass"
-        } else {
-            "fail"
-        };
+        let ret_cls = if m.total_return_pct >= 0.0 { "pass" } else { "fail" };
         sweep_rows.push_str(&format!(
             "<tr data-ret='{:.6}' data-sharpe='{:.6}' data-pf='{:.6}' data-dd='{:.6}' data-trades='{}'>\
                <td class='mono'>{params}</td>\
@@ -110,12 +124,46 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
         .filter(|v| v.is_finite())
         .take(360)
         .collect();
-    let ring_json = serde_json::to_string(&ring_sample).unwrap_or_else(|_| "[]".into());
-    let eq_json = serde_json::to_string(&report.gate3.oos_equity).unwrap_or_else(|_| "[]".into());
-    let gate_flags_json = format!(
-        "[{},{},{},{}]",
-        report.gate1.passed, report.gate2.passed, report.gate3.passed, report.gate4.passed
-    );
+    let candle_js: Vec<serde_json::Value> = report
+        .gate3
+        .oos_candles
+        .iter()
+        .map(|c| {
+            json!({
+                "dt": fmt_datetime(c.timestamp_ms),
+                "o": c.open,
+                "h": c.high,
+                "l": c.low,
+                "c": c.close
+            })
+        })
+        .collect();
+    let eq_dates: Vec<String> = report
+        .gate3
+        .oos_timestamps_ms
+        .iter()
+        .map(|&ts| fmt_date_short(ts))
+        .collect();
+
+    let payload = json!({
+        "candles": candle_js,
+        "positions": report.gate3.oos_positions,
+        "equity": report.gate3.oos_equity,
+        "buyHold": report.gate3.oos_buy_hold_equity,
+        "eqDates": eq_dates,
+        "ringPerms": ring_sample,
+        "realSharpe": report.gate1.best_metrics.sharpe,
+        "overallPassed": report.overall_passed,
+        "coreTitle": format!("{} · NG", report.symbol),
+        "coreSub": if report.overall_passed { "EDGE VERIFIED" } else { "NOISE KILLED" },
+        "coreMeta": format!("p={:.4}", report.gate2.p_value),
+        "orbitNodes": [
+            { "label": "G1", "ok": report.gate1.passed },
+            { "label": "G2", "ok": report.gate2.passed },
+            { "label": "G3", "ok": report.gate3.passed },
+            { "label": "G4", "ok": report.gate4.passed }
+        ]
+    });
 
     let html = format!(
         r#"<!DOCTYPE html>
@@ -124,366 +172,7 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>NULLGATE // {symbol} {interval} {strategy}</title>
-<style>
-  :root {{
-    --bg: #06090e;
-    --surface: #0a0f16;
-    --surface-2: #0f1722;
-    --line: #182332;
-    --line-hi: #25364d;
-    --text: #e6eef7;
-    --muted: #6e839b;
-    --teal: #2dd4bf;
-    --teal-dim: rgba(45, 212, 191, 0.12);
-    --pass: #34d399;
-    --pass-dim: rgba(52, 211, 153, 0.12);
-    --fail: #fb7185;
-    --fail-dim: rgba(251, 113, 133, 0.12);
-    --gold: #fbbf24;
-  }}
-  * {{ box-sizing: border-box; }}
-  body {{
-    margin: 0;
-    background: var(--bg);
-    color: var(--text);
-    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-    line-height: 1.4;
-    -webkit-font-smoothing: antialiased;
-  }}
-  button {{ cursor: pointer; }}
-  button:focus-visible {{ outline: 2px solid var(--teal); outline-offset: 2px; }}
-  .mono {{
-    font-family: "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
-    font-variant-numeric: tabular-nums;
-  }}
-  .pass {{ color: var(--pass); }}
-  .fail {{ color: var(--fail); }}
-  .teal {{ color: var(--teal); }}
-  .gold {{ color: var(--gold); }}
-
-  /* Architectural single-frame hairline desk (no nested card-in-card clutter) */
-  .shell {{
-    max-width: 1360px;
-    margin: 0 auto;
-    border-left: 1px solid var(--line);
-    border-right: 1px solid var(--line);
-    min-height: 100vh;
-    background: var(--surface);
-  }}
-
-  header.topbar {{
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 14px;
-    padding: 12px 20px;
-    border-bottom: 1px solid var(--line);
-  }}
-  .brand {{
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }}
-  .brand-mark {{
-    width: 30px;
-    height: 30px;
-    border: 1px solid var(--teal);
-    background: var(--teal-dim);
-    color: var(--teal);
-    display: grid;
-    place-items: center;
-    font-weight: 800;
-    font-size: 12px;
-  }}
-  h1 {{
-    margin: 0;
-    font-size: 16px;
-    letter-spacing: 0.06em;
-    font-weight: 800;
-  }}
-  .brand-sub {{
-    font-size: 11px;
-    color: var(--muted);
-    letter-spacing: 0.04em;
-  }}
-  .top-stats {{
-    display: flex;
-    flex-wrap: wrap;
-    gap: 24px;
-  }}
-  .ts-lbl {{
-    display: block;
-    font-size: 10px;
-    color: var(--muted);
-    letter-spacing: 0.08em;
-  }}
-  .ts-val {{ font-size: 14px; font-weight: 700; }}
-
-  .ribbon {{
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-    padding: 7px 20px;
-    border-bottom: 1px solid var(--line);
-    background: var(--bg);
-    font-size: 11px;
-    color: var(--muted);
-  }}
-  .pill {{
-    display: inline-block;
-    font-size: 10px;
-    font-weight: 700;
-    padding: 2px 7px;
-    letter-spacing: 0.05em;
-    font-family: "Cascadia Mono", ui-monospace, monospace;
-  }}
-  .pill.pass {{ background: var(--pass-dim); color: var(--pass); }}
-  .pill.fail {{ background: var(--fail-dim); color: var(--fail); }}
-  .pill.teal {{ background: var(--teal-dim); color: var(--teal); }}
-  .pill.muted-pill {{ background: var(--surface-2); color: var(--muted); }}
-
-  /* Top KPI Split */
-  .kpi-row {{
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    border-bottom: 1px solid var(--line);
-  }}
-  .kpi-cell {{
-    padding: 16px 20px;
-  }}
-  .kpi-cell:first-child {{
-    border-right: 1px solid var(--line);
-  }}
-  .kicker {{
-    font-size: 10.5px;
-    color: var(--muted);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    display: flex;
-    justify-content: space-between;
-    margin-bottom: 6px;
-  }}
-  .hero-num {{
-    font-size: 34px;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    line-height: 1.1;
-    margin-bottom: 10px;
-  }}
-  .meta-line {{
-    display: flex;
-    justify-content: space-between;
-    font-size: 11.5px;
-    color: var(--muted);
-    padding-top: 8px;
-    border-top: 1px solid var(--line);
-  }}
-  .split-nums {{
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    margin-bottom: 10px;
-  }}
-  .split-big {{ font-size: 26px; font-weight: 800; }}
-  .ratio-track {{
-    height: 6px;
-    background: var(--fail);
-    overflow: hidden;
-    margin-bottom: 10px;
-  }}
-  .ratio-fill {{ height: 100%; background: var(--pass); }}
-
-  /* Center 3-Column Stage (Frameless Left Feeds | Seamless 3D Torus | Hairline Right Candidates) */
-  .stage-wrap {{
-    border-bottom: 1px solid var(--line);
-    padding: 14px 20px 18px;
-  }}
-  .stage {{
-    display: grid;
-    grid-template-columns: 230px 1fr 250px;
-    gap: 0;
-    align-items: stretch;
-  }}
-  .spark-col {{
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    padding: 12px 0;
-  }}
-  .spark-row {{
-    padding: 6px 0;
-    border-bottom: 1px solid rgba(24, 35, 50, 0.7);
-  }}
-  .spark-row:last-child {{ border-bottom: none; }}
-  .spark-head {{
-    display: flex;
-    justify-content: space-between;
-    font-size: 10.5px;
-    letter-spacing: 0.05em;
-    margin-bottom: 2px;
-  }}
-
-  .ring-stage {{
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    min-height: 360px;
-  }}
-  #ringCanvas {{
-    width: 100%;
-    height: 350px;
-    display: block;
-  }}
-  .ring-controls {{
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    margin-top: 2px;
-  }}
-  .ctrl-btn {{
-    background: transparent;
-    color: var(--muted);
-    border: 1px solid var(--line-hi);
-    padding: 5px 12px;
-    min-height: 34px;
-    font-size: 11px;
-    font-weight: 600;
-  }}
-  .ctrl-btn:hover {{ border-color: var(--teal); color: var(--teal); }}
-
-  .cand-col {{
-    border-left: 1px solid var(--line);
-    padding-left: 16px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-  }}
-  .cand-row {{
-    padding: 8px 0;
-    border-bottom: 1px solid var(--line);
-  }}
-  .cand-row:last-child {{ border-bottom: none; }}
-  .cand-top, .cand-mid {{
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }}
-  .cand-name {{ font-size: 12px; font-weight: 700; }}
-  .cand-sub {{ font-size: 10.5px; color: var(--muted); margin-top: 2px; }}
-
-  /* Bottom Split: Decision Log | Tabbed Charts */
-  .bottom-row {{
-    display: grid;
-    grid-template-columns: 1fr 1.35fr;
-  }}
-  .bottom-cell {{
-    padding: 16px 20px;
-  }}
-  .bottom-cell:first-child {{
-    border-right: 1px solid var(--line);
-  }}
-  .log-list {{
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-  }}
-  .log-line {{
-    display: grid;
-    grid-template-columns: 54px 1fr auto;
-    gap: 10px;
-    align-items: center;
-    font-size: 11.5px;
-    padding: 8px 0;
-    border-bottom: 1px solid var(--line);
-  }}
-  .log-line:last-child {{ border-bottom: none; }}
-
-  .tab-bar {{
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    border: 1px solid var(--line);
-    margin-bottom: 12px;
-  }}
-  .tab-btn {{
-    background: var(--bg);
-    color: var(--muted);
-    border: none;
-    border-right: 1px solid var(--line);
-    padding: 8px 6px;
-    min-height: 38px;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-  }}
-  .tab-btn:last-child {{ border-right: none; }}
-  .tab-btn[aria-selected="true"] {{
-    background: var(--teal);
-    color: #06090e;
-  }}
-  .tab-pane {{ display: none; }}
-  .tab-pane.active {{ display: block; }}
-  .readout {{
-    font-size: 11px;
-    color: var(--muted);
-    margin-bottom: 6px;
-    min-height: 16px;
-  }}
-  .hist-pair {{
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-  }}
-
-  .table-scroll {{
-    max-height: 260px;
-    overflow: auto;
-    border-top: 1px solid var(--line);
-  }}
-  table {{ width: 100%; border-collapse: collapse; font-size: 11.5px; }}
-  th, td {{
-    padding: 7px 8px;
-    border-bottom: 1px solid var(--line);
-    text-align: left;
-    white-space: nowrap;
-  }}
-  th {{
-    background: var(--bg);
-    color: var(--muted);
-    position: sticky;
-    top: 0;
-  }}
-  th button.sort-btn {{
-    background: none;
-    border: none;
-    color: inherit;
-    font: inherit;
-    padding: 2px 0;
-  }}
-  th button.sort-btn:hover {{ color: var(--teal); }}
-  td.num, th.num {{ text-align: right; }}
-
-  footer {{
-    border-top: 1px solid var(--line);
-    padding: 12px 20px;
-    font-size: 11px;
-    color: var(--muted);
-    display: flex;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px;
-  }}
-
-  @media (max-width: 980px) {{
-    .kpi-row, .stage, .bottom-row, .hist-pair {{ grid-template-columns: 1fr; }}
-    .kpi-cell:first-child, .bottom-cell:first-child {{ border-right: none; border-bottom: 1px solid var(--line); }}
-    .cand-col {{ border-left: none; border-top: 1px solid var(--line); padding-left: 0; padding-top: 12px; }}
-  }}
-</style>
+<style>{css}</style>
 </head>
 <body>
 <div class="shell">
@@ -498,18 +187,18 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
     <div class="top-stats mono">
       <div><span class="ts-lbl">GATE 2 P-VAL</span><span class="ts-val {g2_cls}">{g2_p:.4}</span></div>
       <div><span class="ts-lbl">OOS SHARPE</span><span class="ts-val {g3_cls}">{g3_sharpe:.2}</span></div>
-      <div><span class="ts-lbl">BARS</span><span class="ts-val">{bars}</span></div>
+      <div><span class="ts-lbl">ALPHA VS B&amp;H</span><span class="ts-val {alpha_cls}">{alpha_pct:+.1}%</span></div>
       <div><span class="ts-lbl">RUNTIME</span><span class="ts-val teal">{elapsed} ms</span></div>
     </div>
   </header>
 
   <div class="ribbon mono" role="status">
     <span class="pill {verdict_cls}">{verdict_tag}</span>
-    <span>BEST SETTING: {g1_best} ({g1_ret:+.1}%)</span>
+    <span>BEST: {g1_best} ({g1_ret:+.1}%)</span>
     <span>|</span>
     <span>PLATEAU: {g1_plat:.0}% OF {g1_grid}</span>
     <span>|</span>
-    <span>WALK-FORWARD: {g3_folds} FOLDS ({g3_ret:+.1}% OOS)</span>
+    <span>OOS BUY &amp; HOLD: {g3_bh:+.1}%</span>
   </div>
 
   <section class="kpi-row" aria-label="Primary metrics">
@@ -517,8 +206,9 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
       <div class="kicker mono"><span>OUT-OF-SAMPLE WALK-FORWARD RETURN</span><span>{g3_bars} UNSEEN BARS</span></div>
       <div class="hero-num mono {g3_ret_cls}">{g3_ret:+.2}%</div>
       <div class="meta-line mono">
-        <span>In-Sample Best: <strong class="teal">{g1_ret:+.2}%</strong></span>
-        <span>Max Drawdown: <strong class="fail">-{g3_dd:.1}%</strong></span>
+        <span>Buy &amp; Hold: <strong class="gold">{g3_bh:+.2}%</strong></span>
+        <span>Alpha: <strong class="{alpha_cls}">{alpha_pct:+.2}%</strong></span>
+        <span>Max DD: <strong class="fail">-{g3_dd:.1}%</strong></span>
       </div>
     </div>
     <div class="kpi-cell">
@@ -561,7 +251,7 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
       </div>
 
       <div class="ring-stage">
-        <canvas id="ringCanvas" role="img" aria-label="3D volumetric Monte Carlo permutation torus with orbiting gate status nodes"></canvas>
+        <canvas id="ringCanvas" role="img" aria-label="3D volumetric Monte Carlo permutation torus"></canvas>
         <div class="ring-controls">
           <button type="button" class="ctrl-btn mono" id="toggleRingBtn">Pause Orbit</button>
           <span class="mono" style="font-size:10.5px;color:var(--muted);">Emerald fibers = beat random · Rose = beaten by noise</span>
@@ -578,9 +268,7 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
   <section class="bottom-row" aria-label="Decision log and interactive charts">
     <div class="bottom-cell">
       <div class="kicker mono"><span>DECISION LOG · NULLGATE</span><span>DETERMINISTIC AUDIT</span></div>
-      <ul class="log-list mono">
-        {decision_log}
-      </ul>
+      <ul class="log-list mono">{decision_log}</ul>
     </div>
 
     <div class="bottom-cell">
@@ -592,17 +280,17 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
       </div>
 
       <div id="pane-chart" class="tab-pane active" role="tabpanel">
-        <div class="readout mono">{symbol} {interval} recent out-of-sample OHLC candles · L = long entry · S = short entry</div>
+        <div class="readout mono" id="candleReadout">Hover any candle to inspect OHLC price and walk-forward position (L = long, S = short).</div>
         {candle_svg}
       </div>
 
       <div id="pane-eq" class="tab-pane" role="tabpanel">
-        <div class="readout mono" id="eqReadout">Hover across the equity curve to inspect bar-by-bar OOS return.</div>
+        <div class="readout mono" id="eqReadout">Hover equity curve to compare Strategy vs Buy &amp; Hold (dashed gold line).</div>
         {eq_svg}
       </div>
 
       <div id="pane-perm" class="tab-pane" role="tabpanel">
-        <div class="readout mono">Gold line = real strategy Sharpe. Further right past the slate noise bars means real edge.</div>
+        <div class="readout mono">Gold line = real strategy Sharpe. Further right past the slate noise bars means stronger edge.</div>
         <div class="hist-pair">
           <div>
             <div class="readout mono gold">Gate 2 ({g2_n} shuffles) · p = {g2_p:.4}</div>
@@ -618,7 +306,7 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
       <div id="pane-sweep" class="tab-pane" role="tabpanel">
         <div class="readout mono">Click any column header to sort tested parameter settings.</div>
         <div class="table-scroll">
-          <table id="sweepTable">
+          <table class="sortable">
             <thead>
               <tr>
                 <th>Params</th>
@@ -642,245 +330,16 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
   </footer>
 </div>
 
-<script>
-(function() {{
-  // 1. Tab switching
-  var tabs = document.querySelectorAll('.tab-btn');
-  var panes = document.querySelectorAll('.tab-pane');
-  tabs.forEach(function(btn) {{
-    btn.addEventListener('click', function() {{
-      var target = btn.getAttribute('data-tab');
-      tabs.forEach(function(b) {{ b.setAttribute('aria-selected', b === btn ? 'true' : 'false'); }});
-      panes.forEach(function(p) {{ p.classList.toggle('active', p.id === target); }});
-    }});
-  }});
-
-  // 2. Interactive equity crosshair
-  var eqData = {eq_json};
-  var eqSvg = document.getElementById('eqSvg');
-  var readout = document.getElementById('eqReadout');
-  var cross = document.getElementById('eqCross');
-  if (eqSvg && eqData.length > 1) {{
-    eqSvg.addEventListener('mousemove', function(e) {{
-      var rect = eqSvg.getBoundingClientRect();
-      var padL = 50, padR = 14, vbW = 580;
-      var relX = ((e.clientX - rect.left) / rect.width) * vbW;
-      var t = Math.max(0, Math.min(1, (relX - padL) / (vbW - padL - padR)));
-      var idx = Math.round(t * (eqData.length - 1));
-      var pct = (eqData[idx] - 1.0) * 100.0;
-      readout.textContent = 'Bar ' + idx + ' / ' + (eqData.length - 1) + '  |  OOS Return: ' + (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%';
-      if (cross) {{
-        var cx = padL + t * (vbW - padL - padR);
-        cross.setAttribute('x1', cx.toFixed(1));
-        cross.setAttribute('x2', cx.toFixed(1));
-        cross.setAttribute('opacity', '0.9');
-      }}
-    }});
-    eqSvg.addEventListener('mouseleave', function() {{
-      readout.textContent = 'Hover across the equity curve to inspect bar-by-bar OOS return.';
-      if (cross) cross.setAttribute('opacity', '0');
-    }});
-  }}
-
-  // 3. Sortable sweep table
-  var tbody = document.querySelector('#sweepTable tbody');
-  var sortState = {{ key: 'sharpe', asc: false }};
-  document.querySelectorAll('.sort-btn').forEach(function(b) {{
-    b.addEventListener('click', function() {{
-      var key = b.getAttribute('data-key');
-      sortState.asc = (sortState.key === key) ? !sortState.asc : false;
-      sortState.key = key;
-      var rows = Array.from(tbody.querySelectorAll('tr'));
-      rows.sort(function(a, c) {{
-        var va = parseFloat(a.getAttribute('data-' + key)) || 0;
-        var vc = parseFloat(c.getAttribute('data-' + key)) || 0;
-        return sortState.asc ? va - vc : vc - va;
-      }});
-      rows.forEach(function(r) {{ tbody.appendChild(r); }});
-    }});
-  }});
-
-  // 4. HiDPI 3D Volumetric Torus Mesh + Seamless Curved Filaments
-  var canvas = document.getElementById('ringCanvas');
-  var toggleBtn = document.getElementById('toggleRingBtn');
-  if (canvas && canvas.getContext) {{
-    var ctx = canvas.getContext('2d');
-    var perms = {ring_json};
-    var realSharpe = {g1_sharpe:.4};
-    var gateFlags = {gate_flags_json};
-    var overallPassed = {overall_passed};
-    var symbol = "{symbol}";
-    var verdictLabel = overallPassed ? "EDGE VERIFIED" : "NOISE KILLED";
-    var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    var running = !reduced;
-    var phase = 0;
-
-    function resizeCanvas() {{
-      var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-      var rect = canvas.getBoundingClientRect();
-      var cssW = Math.max(320, rect.width || 560);
-      var cssH = 350;
-      canvas.width = Math.round(cssW * dpr);
-      canvas.height = Math.round(cssH * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      return {{ w: cssW, h: cssH }};
-    }}
-
-    var dims = resizeCanvas();
-    window.addEventListener('resize', function() {{ dims = resizeCanvas(); if (!running) draw(); }});
-
-    if (!running && toggleBtn) toggleBtn.textContent = 'Play Orbit';
-    if (toggleBtn) {{
-      toggleBtn.addEventListener('click', function() {{
-        running = !running;
-        toggleBtn.textContent = running ? 'Pause Orbit' : 'Play Orbit';
-        if (running) requestAnimationFrame(draw);
-      }});
-    }}
-
-    // Project a 3D point on a tilted torus (R major radius, r minor tube radius)
-    function projectTorus(u, v, R, r, cx, cy, tiltX, tiltZ) {{
-      var x0 = (R + r * Math.cos(v)) * Math.cos(u);
-      var y0 = (R + r * Math.cos(v)) * Math.sin(u);
-      var z0 = r * Math.sin(v);
-      // Tilt around X then Z
-      var y1 = y0 * Math.cos(tiltX) - z0 * Math.sin(tiltX);
-      var z1 = y0 * Math.sin(tiltX) + z0 * Math.cos(tiltX);
-      var x2 = x0 * Math.cos(tiltZ) - y1 * Math.sin(tiltZ);
-      var y2 = x0 * Math.sin(tiltZ) + y1 * Math.cos(tiltZ);
-      var persp = 460 / (460 - z1);
-      return {{ x: cx + x2 * persp, y: cy + y2 * persp, z: z1 }};
-    }}
-
-    function draw() {{
-      var w = dims.w, h = dims.h;
-      var cx = w * 0.54, cy = h * 0.50;
-      ctx.clearRect(0, 0, w, h);
-
-      // Seamless Bezier filaments starting flush from left edge (x=0) right into the torus rim
-      var leftYs = [44, 128, 214, 298];
-      for (var g = 0; g < 4; g++) {{
-        var sy = leftYs[g];
-        var passed = gateFlags[g];
-        var targetU = Math.PI * (0.82 + g * 0.12);
-        var pt = projectTorus(targetU, 0, 122, 24, cx, cy, 0.82, -0.14);
-        ctx.strokeStyle = passed ? 'rgba(52, 211, 153, 0.50)' : 'rgba(45, 212, 191, 0.26)';
-        ctx.lineWidth = passed ? 1.5 : 1.0;
-        ctx.beginPath();
-        ctx.moveTo(0, sy);
-        ctx.bezierCurveTo(w * 0.14, sy, cx - 175, pt.y, pt.x, pt.y);
-        ctx.stroke();
-
-        ctx.fillStyle = passed ? '#34d399' : '#2dd4bf';
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-      }}
-
-      // Subtle radial core aura
-      var aura = ctx.createRadialGradient(cx, cy, 12, cx, cy, 155);
-      aura.addColorStop(0, overallPassed ? 'rgba(52, 211, 153, 0.16)' : 'rgba(45, 212, 191, 0.12)');
-      aura.addColorStop(0.55, 'rgba(45, 212, 191, 0.04)');
-      aura.addColorStop(1, 'rgba(6, 9, 14, 0)');
-      ctx.fillStyle = aura;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 155, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Volumetric 3D silk torus mesh: 54 helical silk threads sampled from real permutation data
-      var count = Math.max(1, perms.length);
-      var R = Math.min(118, w * 0.23);
-      var rTube = R * 0.31;
-      var tiltX = 0.84;
-      var tiltZ = -0.14;
-
-      for (var sIdx = 0; sIdx < 72; sIdx++) {{
-        var pVal = perms[sIdx % count];
-        var beatReal = pVal >= realSharpe;
-        var uOffset = (sIdx / 72) * Math.PI * 2 + phase * 0.55;
-        var vOffset = (sIdx * 1.618) % (Math.PI * 2);
-        var radiusJitter = rTube * (0.72 + ((sIdx * 13) % 10) * 0.045);
-
-        ctx.beginPath();
-        for (var seg = 0; seg <= 28; seg++) {{
-          var t = seg / 28;
-          var u = uOffset + t * Math.PI * 1.45;
-          var v = vOffset + t * Math.PI * 4.0 + phase * 1.4;
-          var p = projectTorus(u, v, R, radiusJitter, cx, cy, tiltX, tiltZ);
-          if (seg === 0) ctx.moveTo(p.x, p.y);
-          else ctx.lineTo(p.x, p.y);
-        }}
-        ctx.strokeStyle = beatReal ? 'rgba(251, 113, 133, 0.18)' : 'rgba(52, 211, 153, 0.20)';
-        ctx.lineWidth = 0.65;
-        ctx.stroke();
-      }}
-
-      // Specular silver-teal dust particles embedded on the torus surface
-      for (var d = 0; d < 160; d++) {{
-        var du = (d * 2.39996) + phase * (0.35 + (d % 3) * 0.08);
-        var dv = (d * 1.17) + phase * 0.9;
-        var dp = projectTorus(du, dv, R, rTube * 0.96, cx, cy, tiltX, tiltZ);
-        var alpha = dp.z > 0 ? 0.55 : 0.18;
-        ctx.fillStyle = (perms[d % count] >= realSharpe)
-          ? 'rgba(251, 113, 133,' + alpha + ')'
-          : 'rgba(220, 245, 242,' + alpha + ')';
-        ctx.fillRect(dp.x, dp.y, 1.3, 1.3);
-      }}
-
-      // Orbiting G1..G4 nodes on the outer equatorial halo
-      for (var n = 0; n < 4; n++) {{
-        var na = (n * Math.PI / 2) + phase * 0.45;
-        var np = projectTorus(na, 0, R + 44, 0, cx, cy, tiltX, tiltZ);
-        var ok = gateFlags[n];
-        ctx.fillStyle = '#0a0f16';
-        ctx.strokeStyle = ok ? '#34d399' : '#fb7185';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.arc(np.x, np.y, 13, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = ok ? '#34d399' : '#fb7185';
-        ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('G' + (n + 1), np.x, np.y + 3.5);
-      }}
-
-      // Clean inner core badge
-      ctx.fillStyle = '#06090e';
-      ctx.strokeStyle = overallPassed ? '#34d399' : '#2dd4bf';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 46, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#e6eef7';
-      ctx.font = '700 12px "Cascadia Mono", Consolas, monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(symbol + ' · NG', cx, cy - 6);
-      ctx.fillStyle = overallPassed ? '#34d399' : '#fb7185';
-      ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
-      ctx.fillText(verdictLabel, cx, cy + 10);
-      ctx.fillStyle = '#6e839b';
-      ctx.font = '10px "Cascadia Mono", Consolas, monospace';
-      ctx.fillText('p=' + {g2_p:.4}.toFixed(4), cx, cy + 24);
-
-      if (running) {{
-        phase += 0.005;
-        requestAnimationFrame(draw);
-      }}
-    }}
-    draw();
-  }}
-}})();
-</script>
+<script>window.NULLGATE_DATA = {payload};</script>
+<script>{js}</script>
 </body>
 </html>"#,
+        css = DESK_CSS,
+        js = DESK_JS,
+        payload = payload,
         symbol = report.symbol,
         interval = report.interval,
         strategy = report.strategy,
-        bars = report.total_bars,
         elapsed = report.total_elapsed_ms,
         verdict_tag = verdict_tag,
         verdict_cls = verdict_cls,
@@ -888,11 +347,9 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
         g2_cls = if report.gate2.passed { "pass" } else { "fail" },
         g3_cls = if report.gate3.passed { "pass" } else { "fail" },
         g4_cls = if report.gate4.passed { "pass" } else { "fail" },
-        g3_ret_cls = if report.gate3.oos_metrics.total_return_pct >= 0.0 {
-            "pass"
-        } else {
-            "fail"
-        },
+        g3_ret_cls = if report.gate3.oos_metrics.total_return_pct >= 0.0 { "pass" } else { "fail" },
+        alpha_cls = if alpha_pct >= 0.0 { "pass" } else { "fail" },
+        alpha_pct = alpha_pct,
         g1_best = report.gate1.best_params,
         g1_ret = report.gate1.best_metrics.total_return_pct,
         g1_sharpe = report.gate1.best_metrics.sharpe,
@@ -903,9 +360,9 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
         g2_n = report.gate2.permutations,
         g3_sharpe = report.gate3.oos_metrics.sharpe,
         g3_ret = report.gate3.oos_metrics.total_return_pct,
+        g3_bh = report.gate3.oos_buy_hold_return_pct,
         g3_dd = report.gate3.oos_metrics.max_drawdown_pct,
         g3_bars = report.gate3.oos_bars,
-        g3_folds = report.gate3.folds,
         g4_p = report.gate4.p_value,
         g4_beat = report.gate4.beaten_count,
         g4_n = report.gate4.permutations,
@@ -923,10 +380,260 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
         g2_hist = g2_hist,
         g4_hist = g4_hist,
         sweep_rows = sweep_rows,
-        ring_json = ring_json,
-        eq_json = eq_json,
-        gate_flags_json = gate_flags_json,
-        overall_passed = if report.overall_passed { "true" } else { "false" },
+    );
+
+    fs::write(path, html)?;
+    Ok(())
+}
+
+/// Generates a Multi-Coin Parallel Scan Desk report where every scanned coin orbits
+/// the central 3D torus and is ranked side-by-side with Buy & Hold alpha.
+pub fn write_multi_coin_report(reports: &[ValidationReport], path: &Path) -> Result<()> {
+    if reports.is_empty() {
+        return Ok(());
+    }
+    let survivors = reports.iter().filter(|r| r.overall_passed).count();
+    let total_ms: u128 = reports.iter().map(|r| r.total_elapsed_ms).sum();
+    let avg_oos: f64 = reports
+        .iter()
+        .map(|r| r.gate3.oos_metrics.total_return_pct)
+        .sum::<f64>()
+        / reports.len() as f64;
+    let best = &reports[0];
+
+    let max_abs_ret = reports
+        .iter()
+        .map(|r| r.gate3.oos_metrics.total_return_pct.abs())
+        .fold(10.0_f64, f64::max);
+
+    let mut coin_rows = String::new();
+    let mut right_cards = String::new();
+    let mut log_items = String::new();
+
+    for (idx, r) in reports.iter().enumerate() {
+        let gp = [r.gate1.passed, r.gate2.passed, r.gate3.passed, r.gate4.passed]
+            .iter()
+            .filter(|&&p| p)
+            .count();
+        let ret = r.gate3.oos_metrics.total_return_pct;
+        let bh = r.gate3.oos_buy_hold_return_pct;
+        let alpha = ret - bh;
+        let ret_cls = if ret >= 0.0 { "pass" } else { "fail" };
+        let alpha_cls = if alpha >= 0.0 { "pass" } else { "fail" };
+        let badge_cls = if r.overall_passed { "pass" } else { "fail" };
+        let badge_txt = if r.overall_passed { "PASS" } else { "FAIL" };
+        let bar_w = ((ret.abs() / max_abs_ret) * 100.0).clamp(4.0, 100.0);
+        let bar_col = if ret >= 0.0 { "#34d399" } else { "#fb7185" };
+
+        coin_rows.push_str(&format!(
+            "<tr data-ret='{ret:.6}' data-sharpe='{sh:.6}' data-bh='{bh:.6}' data-alpha='{alpha:.6}' data-p2='{p2:.6}'>\
+               <td class='mono'><strong>{sym}</strong></td>\
+               <td><span class='pill {badge_cls}'>{badge_txt} ({gp}/4)</span></td>\
+               <td class='mono num {ret_cls}'>{ret:+.1}%<span class='coin-bar-track'><span class='coin-bar-fill' style='width:{bar_w:.0}%;background:{bar_col}'></span></span></td>\
+               <td class='mono num gold'>{bh:+.1}%</td>\
+               <td class='mono num {alpha_cls}'>{alpha:+.1}%</td>\
+               <td class='mono num'>{sh:.2}</td>\
+               <td class='mono num'>{p2:.4}</td>\
+             </tr>\n",
+            sym = r.symbol,
+            sh = r.gate3.oos_metrics.sharpe,
+            p2 = r.gate2.p_value,
+        ));
+
+        if idx < 5 {
+            right_cards.push_str(&format!(
+                "<div class='cand-row'>\
+                   <div class='cand-top'>\
+                     <span class='mono cand-name'>{sym} ({best_p})</span>\
+                     <span class='pill {badge_cls}'>{gp}/4</span>\
+                   </div>\
+                   <div class='cand-mid'>\
+                     <span class='mono {ret_cls}' style='font-size:15px;font-weight:700;'>{ret:+.1}% OOS</span>\
+                     <span class='mono' style='font-size:11px;color:var(--muted);'>p={p2:.3}</span>\
+                   </div>\
+                   <div class='cand-sub mono'>B&amp;H {bh:+.1}% · Alpha {alpha:+.1}% · DD -{dd:.1}%</div>\
+                 </div>\n",
+                sym = r.symbol,
+                best_p = r.gate1.best_params,
+                p2 = r.gate2.p_value,
+                dd = r.gate3.oos_metrics.max_drawdown_pct,
+            ));
+        }
+
+        log_items.push_str(&format!(
+            "<li class='log-line'>\
+               <span class='pill {badge_cls}'>{sym}</span>\
+               <span>{verdict}</span>\
+               <span class='{ret_cls}'>{ret:+.1}%</span>\
+             </li>\n",
+            sym = r.symbol,
+            verdict = r.verdict,
+        ));
+    }
+
+    let orbit_nodes: Vec<serde_json::Value> = reports
+        .iter()
+        .map(|r| json!({ "label": r.symbol, "ok": r.overall_passed }))
+        .collect();
+    let ring_sample: Vec<f64> = best
+        .gate2
+        .permuted_sharpes
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite())
+        .take(360)
+        .collect();
+
+    let payload = json!({
+        "ringPerms": ring_sample,
+        "realSharpe": best.gate1.best_metrics.sharpe,
+        "overallPassed": survivors > 0,
+        "coreTitle": format!("{} COINS", reports.len()),
+        "coreSub": format!("{survivors} SURVIVED"),
+        "coreMeta": format!("{}ms", total_ms),
+        "orbitNodes": orbit_nodes,
+        "equity": best.gate3.oos_equity,
+        "buyHold": best.gate3.oos_buy_hold_equity,
+        "eqDates": best.gate3.oos_timestamps_ms.iter().map(|&ts| fmt_date_short(ts)).collect::<Vec<_>>()
+    });
+
+    let eq_svg = build_equity_svg(
+        &best.gate3.oos_equity,
+        &best.gate3.oos_buy_hold_equity,
+        &best.gate3.oos_timestamps_ms,
+    );
+    let spark_row_html: String = reports
+        .iter()
+        .take(4)
+        .map(|r| {
+            let cls = if r.gate3.oos_metrics.total_return_pct >= 0.0 {
+                "pass"
+            } else {
+                "fail"
+            };
+            format!(
+                "<div class='spark-row'>\
+                   <div class='spark-head mono'><span>{}</span><span class='{cls}'>{ret:+.1}%</span></div>\
+                   {}\
+                 </div>",
+                r.symbol,
+                build_sparkline_svg(&r.gate3.oos_equity, r.overall_passed),
+                ret = r.gate3.oos_metrics.total_return_pct
+            )
+        })
+        .collect();
+
+    let html = format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>NULLGATE // MULTI-COIN SCANNER ({strategy} {interval})</title>
+<style>{css}</style>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark mono" aria-hidden="true">NG</div>
+      <div>
+        <h1 class="mono"><span class="teal">NULLGATE</span> // MULTI-COIN SCANNER</h1>
+        <div class="brand-sub mono">{n_coins} MARKETS · {interval} · {strategy} · PARALLEL 4-GATE VALIDATION</div>
+      </div>
+    </div>
+    <div class="top-stats mono">
+      <div><span class="ts-lbl">SURVIVORS</span><span class="ts-val {surv_cls}">{survivors}/{n_coins}</span></div>
+      <div><span class="ts-lbl">AVG OOS RET</span><span class="ts-val {avg_cls}">{avg_oos:+.1}%</span></div>
+      <div><span class="ts-lbl">TOP ASSET</span><span class="ts-val teal">{top_sym}</span></div>
+      <div><span class="ts-lbl">TOTAL TIME</span><span class="ts-val teal">{total_ms} ms</span></div>
+    </div>
+  </header>
+
+  <section class="stage-wrap" aria-label="Multi-coin orbital field">
+    <div class="kicker mono" style="margin-bottom:4px;">
+      <span>MULTI-ASSET ORBITAL FIELD · ALL {n_coins} MARKETS</span>
+      <span class="teal">{strategy} · {interval}</span>
+    </div>
+    <div class="stage">
+      <div class="spark-col">{spark_row_html}</div>
+      <div class="ring-stage">
+        <canvas id="ringCanvas" role="img" aria-label="Multi-coin 3D orbital permutation field"></canvas>
+        <div class="ring-controls">
+          <button type="button" class="ctrl-btn mono" id="toggleRingBtn">Pause Orbit</button>
+          <span class="mono" style="font-size:10.5px;color:var(--muted);">Orbiting nodes = scanned markets (green = passed all 4 gates)</span>
+        </div>
+      </div>
+      <div class="cand-col">
+        <div class="kicker mono" style="margin-bottom:2px;"><span>RANKED MARKETS</span></div>
+        {right_cards}
+      </div>
+    </div>
+  </section>
+
+  <section class="bottom-row" aria-label="Scan audit and coin comparison">
+    <div class="bottom-cell">
+      <div class="kicker mono"><span>SCAN VERDICT LOG</span><span>{n_coins} MARKETS</span></div>
+      <ul class="log-list mono">{log_items}</ul>
+    </div>
+    <div class="bottom-cell">
+      <div class="tab-bar" role="tablist">
+        <button type="button" class="tab-btn mono" role="tab" aria-selected="true" data-tab="pane-coins">COINS</button>
+        <button type="button" class="tab-btn mono" role="tab" aria-selected="false" data-tab="pane-eq">TOP EQUITY</button>
+      </div>
+      <div id="pane-coins" class="tab-pane active" role="tabpanel">
+        <div class="readout mono">Click column headers to sort markets by OOS Return, Buy &amp; Hold, Alpha, or Sharpe.</div>
+        <div class="table-scroll">
+          <table class="sortable">
+            <thead>
+              <tr>
+                <th>Coin</th>
+                <th>Gates</th>
+                <th class="num"><button type="button" class="sort-btn" data-key="ret">OOS Ret</button></th>
+                <th class="num"><button type="button" class="sort-btn" data-key="bh">Buy &amp; Hold</button></th>
+                <th class="num"><button type="button" class="sort-btn" data-key="alpha">Alpha</button></th>
+                <th class="num"><button type="button" class="sort-btn" data-key="sharpe">Sharpe</button></th>
+                <th class="num"><button type="button" class="sort-btn" data-key="p2">G2 p-val</button></th>
+              </tr>
+            </thead>
+            <tbody>{coin_rows}</tbody>
+          </table>
+        </div>
+      </div>
+      <div id="pane-eq" class="tab-pane" role="tabpanel">
+        <div class="readout mono" id="eqReadout">Top market ({top_sym}) Strategy vs Buy &amp; Hold (dashed gold).</div>
+        {eq_svg}
+      </div>
+    </div>
+  </section>
+
+  <footer class="mono">
+    <span>NULLGATE · Multi-Coin Parallel Rust Scanner</span>
+    <span>Research &amp; simulation only, not financial advice</span>
+  </footer>
+</div>
+
+<script>window.NULLGATE_DATA = {payload};</script>
+<script>{js}</script>
+</body>
+</html>"#,
+        css = DESK_CSS,
+        js = DESK_JS,
+        payload = payload,
+        strategy = best.strategy,
+        interval = best.interval,
+        n_coins = reports.len(),
+        survivors = survivors,
+        surv_cls = if survivors > 0 { "pass" } else { "fail" },
+        avg_oos = avg_oos,
+        avg_cls = if avg_oos >= 0.0 { "pass" } else { "fail" },
+        top_sym = best.symbol,
+        total_ms = total_ms,
+        spark_row_html = spark_row_html,
+        right_cards = right_cards,
+        log_items = log_items,
+        coin_rows = coin_rows,
+        eq_svg = eq_svg,
     );
 
     fs::write(path, html)?;
@@ -992,11 +699,11 @@ fn build_candlestick_svg(candles: &[Candle], positions: &[i8]) -> String {
         return "<p class='readout'>Insufficient OHLC candles to plot chart.</p>".to_string();
     }
     let w = 620.0_f64;
-    let h = 245.0_f64;
+    let h = 250.0_f64;
     let pad_l = 12.0_f64;
     let pad_r = 58.0_f64;
     let pad_t = 16.0_f64;
-    let pad_b = 46.0_f64;
+    let pad_b = 50.0_f64;
     let plot_w = w - pad_l - pad_r;
     let plot_h = h - pad_t - pad_b;
 
@@ -1004,15 +711,9 @@ fn build_candlestick_svg(candles: &[Candle], positions: &[i8]) -> String {
     let mut max_p = f64::NEG_INFINITY;
     let mut max_vol = 1e-9_f64;
     for c in candles {
-        if c.low < min_p {
-            min_p = c.low;
-        }
-        if c.high > max_p {
-            max_p = c.high;
-        }
-        if c.volume > max_vol {
-            max_vol = c.volume;
-        }
+        if c.low < min_p { min_p = c.low; }
+        if c.high > max_p { max_p = c.high; }
+        if c.volume > max_vol { max_vol = c.volume; }
     }
     let span = (max_p - min_p).max(1e-6);
     let y_of = |p: f64| pad_t + (1.0 - (p - min_p) / span) * plot_h;
@@ -1040,8 +741,8 @@ fn build_candlestick_svg(candles: &[Candle], positions: &[i8]) -> String {
         let is_up = c.close >= c.open;
         let col = if is_up { "#34d399" } else { "#fb7185" };
 
-        let vh = (c.volume / max_vol) * 28.0;
-        let vy = (h - 10.0) - vh;
+        let vh = (c.volume / max_vol) * 24.0;
+        let vy = (h - 20.0) - vh;
         shapes.push_str(&format!(
             "<rect x='{vx:.1}' y='{vy:.1}' width='{body_w:.1}' height='{vh:.1}' fill='{col}' fill-opacity='0.22' />",
             vx = cx - body_w * 0.5
@@ -1063,14 +764,10 @@ fn build_candlestick_svg(candles: &[Candle], positions: &[i8]) -> String {
         ));
 
         let cur_pos = positions.get(i).copied().unwrap_or(0);
-        let prev_pos = if i > 0 {
-            positions.get(i - 1).copied().unwrap_or(0)
-        } else {
-            0
-        };
+        let prev_pos = if i > 0 { positions.get(i - 1).copied().unwrap_or(0) } else { 0 };
         if cur_pos != prev_pos && cur_pos != 0 {
             if cur_pos > 0 {
-                let my = (y_lo + 11.0).min(h - 38.0);
+                let my = (y_lo + 11.0).min(h - 42.0);
                 shapes.push_str(&format!(
                     "<text x='{cx:.1}' y='{my:.1}' fill='#34d399' font-size='9' font-weight='700' font-family='Consolas,monospace' text-anchor='middle'>L</text>"
                 ));
@@ -1083,10 +780,19 @@ fn build_candlestick_svg(candles: &[Candle], positions: &[i8]) -> String {
         }
     }
 
+    let d_start = fmt_date_short(candles[0].timestamp_ms);
+    let d_end = fmt_date_short(candles[n - 1].timestamp_ms);
+
     format!(
-        "<svg viewBox='0 0 {w} {h}' width='100%' height='245' role='img' aria-label='Out-of-sample OHLC candlestick chart' xmlns='http://www.w3.org/2000/svg'>\
+        "<svg id='candleSvg' viewBox='0 0 {w} {h}' width='100%' height='250' role='img' aria-label='Interactive OHLC candlestick chart' xmlns='http://www.w3.org/2000/svg'>\
          {grid}{shapes}\
-         </svg>"
+         <line id='candleCross' x1='{pad_l}' y1='{pad_t}' x2='{pad_l}' y2='{yb}' stroke='#2dd4bf' stroke-width='1.1' opacity='0' />\
+         <text x='{pad_l}' y='{xl}' fill='#6e839b' font-size='10' font-family='Consolas,monospace'>{d_start}</text>\
+         <text x='{x2}' y='{xl}' fill='#6e839b' font-size='10' font-family='Consolas,monospace' text-anchor='end'>{d_end}</text>\
+         </svg>",
+        x2 = w - pad_r,
+        yb = h - 22.0,
+        xl = h - 5.0
     )
 }
 
@@ -1112,21 +818,25 @@ fn build_sparkline_svg(values: &[f64], positive: bool) -> String {
     )
 }
 
-fn build_equity_svg(curve: &[f64]) -> String {
+fn build_equity_svg(curve: &[f64], buy_hold: &[f64], timestamps: &[i64]) -> String {
     if curve.len() < 2 {
         return "<p class='readout'>Insufficient out-of-sample data.</p>".to_string();
     }
     let w = 580.0_f64;
-    let h = 235.0_f64;
+    let h = 240.0_f64;
     let pad_l = 50.0_f64;
     let pad_r = 14.0_f64;
     let pad_t = 12.0_f64;
-    let pad_b = 24.0_f64;
+    let pad_b = 26.0_f64;
     let plot_w = w - pad_l - pad_r;
     let plot_h = h - pad_t - pad_b;
 
-    let min_v = curve.iter().copied().fold(f64::INFINITY, f64::min).min(0.95);
-    let max_v = curve.iter().copied().fold(f64::NEG_INFINITY, f64::max).max(1.05);
+    let min_s = curve.iter().copied().fold(f64::INFINITY, f64::min);
+    let max_s = curve.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let min_b = buy_hold.iter().copied().fold(f64::INFINITY, f64::min);
+    let max_b = buy_hold.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let min_v = min_s.min(min_b).min(0.95);
+    let max_v = max_s.max(max_b).max(1.05);
     let span = (max_v - min_v).max(1e-6);
     let y_of = |v: f64| pad_t + (1.0 - (v - min_v) / span) * plot_h;
     let base_y = y_of(1.0);
@@ -1140,6 +850,17 @@ fn build_equity_svg(curve: &[f64]) -> String {
         pts.push_str(&format!("{x:.1},{y:.1} "));
         last_x = x;
     }
+
+    let mut bh_pts = String::new();
+    if buy_hold.len() >= 2 {
+        let b_step = (buy_hold.len() / 220).max(1);
+        for (i, &val) in buy_hold.iter().enumerate().step_by(b_step) {
+            let x = pad_l + (i as f64 / (buy_hold.len() - 1) as f64) * plot_w;
+            let y = y_of(val);
+            bh_pts.push_str(&format!("{x:.1},{y:.1} "));
+        }
+    }
+
     let area_pts = format!("{pad_l:.1},{base_y:.1} {pts}{last_x:.1},{base_y:.1}");
     let is_up = *curve.last().unwrap_or(&1.0) >= 1.0;
     let stroke = if is_up { "#34d399" } else { "#fb7185" };
@@ -1163,16 +884,23 @@ fn build_equity_svg(curve: &[f64]) -> String {
         ));
     }
 
+    let d_start = timestamps.first().map(|&t| fmt_date_short(t)).unwrap_or_else(|| "Start".into());
+    let d_end = timestamps.last().map(|&t| fmt_date_short(t)).unwrap_or_else(|| "End".into());
+
     format!(
-        "<svg id='eqSvg' viewBox='0 0 {w} {h}' width='100%' height='235' role='img' aria-label='Walk-forward equity curve' xmlns='http://www.w3.org/2000/svg'>\
+        "<svg id='eqSvg' viewBox='0 0 {w} {h}' width='100%' height='240' role='img' aria-label='Strategy vs Buy and Hold equity curve' xmlns='http://www.w3.org/2000/svg'>\
          {grid}\
-         <line x1='{pad_l}' y1='{base_y:.1}' x2='{x2}' y2='{base_y:.1}' stroke='#6e839b' stroke-opacity='0.5' stroke-dasharray='4 4' />\
+         <line x1='{pad_l}' y1='{base_y:.1}' x2='{x2}' y2='{base_y:.1}' stroke='#6e839b' stroke-opacity='0.45' stroke-dasharray='4 4' />\
          <polygon points='{area_pts}' fill='{fill}' />\
+         <polyline fill='none' stroke='#fbbf24' stroke-opacity='0.75' stroke-dasharray='5 3' stroke-width='1.5' points='{bh_pts}' />\
          <polyline fill='none' stroke='{stroke}' stroke-width='2' points='{pts}' />\
          <line id='eqCross' x1='{pad_l}' y1='{pad_t}' x2='{pad_l}' y2='{yb}' stroke='#2dd4bf' stroke-width='1.2' opacity='0' />\
+         <text x='{pad_l}' y='{xl}' fill='#6e839b' font-size='10' font-family='Consolas,monospace'>{d_start}</text>\
+         <text x='{x2}' y='{xl}' fill='#6e839b' font-size='10' font-family='Consolas,monospace' text-anchor='end'>{d_end}</text>\
          </svg>",
         x2 = w - pad_r,
-        yb = h - pad_b
+        yb = h - pad_b,
+        xl = h - 6.0
     )
 }
 

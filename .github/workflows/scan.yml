@@ -1,0 +1,71 @@
+name: Cloud Multi-Coin Scanner
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: "Comma-separated markets to scan"
+        required: true
+        default: "BTC,ETH,SOL,BNB,DOGE,ADA"
+      interval:
+        description: "Candle timeframe"
+        required: true
+        default: "4h"
+        type: choice
+        options:
+          - 1h
+          - 4h
+          - 1d
+      strategy:
+        description: "Strategy template"
+        required: true
+        default: "ema"
+        type: choice
+        options:
+          - ema
+          - donchian
+          - zscore
+          - rsi
+      days:
+        description: "Lookback window (days)"
+        required: true
+        default: "1095"
+
+jobs:
+  scan-markets:
+    name: Scan ${{ inputs.symbols }} (${{ inputs.interval }} ${{ inputs.strategy }})
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build nullgate (release)
+        run: cargo build --release
+
+      - name: Run Multi-Coin 4-Gate Parallel Scan
+        shell: bash
+        run: |
+          ./target/release/nullgate scan \
+            --symbols "${{ inputs.symbols }}" \
+            --interval "${{ inputs.interval }}" \
+            --days "${{ inputs.days }}" \
+            --strategy "${{ inputs.strategy }}" \
+            --report multi_coin_report.html | tee scan_summary.txt
+
+          echo "## nullgate Multi-Coin Scan Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          cat scan_summary.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Multi-Coin HTML Dashboard
+        uses: actions/upload-artifact@v4
+        with:
+          name: nullgate-scan-${{ inputs.interval }}-${{ inputs.strategy }}
+          path: multi_coin_report.html

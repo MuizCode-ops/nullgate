@@ -193,3 +193,52 @@ pub fn objective_score(m: &BacktestMetrics) -> f64 {
     }
     m.sharpe
 }
+
+/// Computes normalized Buy & Hold equity curve (starting at 1.0) and total return %
+/// over the exact same candle window for honest benchmark comparison.
+pub fn buy_and_hold_benchmark(candles: &[Candle]) -> (f64, Vec<f64>) {
+    if candles.len() < 2 || candles[0].close <= 0.0 {
+        return (0.0, Vec::new());
+    }
+    let start = candles[0].close;
+    let curve: Vec<f64> = candles.iter().map(|c| c.close / start).collect();
+    let total_pct = (curve.last().copied().unwrap_or(1.0) - 1.0) * 100.0;
+    (total_pct, curve)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::strategy::StrategyKind;
+
+    #[test]
+    fn fee_and_slippage_deducted_deterministically() {
+        let candles: Vec<Candle> = (0..10)
+            .map(|i| Candle {
+                timestamp_ms: i * 3_600_000,
+                open: 100.0,
+                high: 100.0,
+                low: 100.0,
+                close: 100.0,
+                volume: 100.0,
+            })
+            .collect();
+        // Flat -> Long (turn=1) -> Short (turn=2) -> Flat (turn=1): total turnover = 4 units
+        let positions = vec![0, 1, 1, -1, -1, 0, 0, 0, 0, 0];
+        let cfg = BacktestConfig {
+            fee_bps: 10.0,
+            slippage_bps: 5.0,
+            leverage: 1.0,
+            bars_per_year: 8760.0,
+        };
+        let params = StrategyParams {
+            kind: StrategyKind::Ema,
+            p1: 5,
+            p2: 10,
+        };
+        let (m, _) = evaluate_positions(&candles, &positions, params, cfg, false);
+        // 4 units * 15 bps = 60 bps = 0.60% cost on flat price -> total_log_return = -0.006
+        assert!((m.total_cost_pct - 0.60).abs() < 1e-6);
+        assert!((m.total_log_return + 0.006).abs() < 1e-6);
+    }
+}

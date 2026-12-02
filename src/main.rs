@@ -12,7 +12,7 @@ use data::{bars_per_year, fetch_or_load_candles};
 use engine::{run_backtest, BacktestConfig};
 use gates::{run_four_gates, ValidationConfig};
 use paper::{run_paper_loop, PaperConfig};
-use report::write_html_report;
+use report::{write_html_report, write_multi_coin_report};
 use std::path::PathBuf;
 use strategy::{StrategyKind, StrategyParams};
 
@@ -87,6 +87,27 @@ enum Commands {
         report: Option<PathBuf>,
         #[arg(long)]
         json: bool,
+    },
+    /// Scan multiple coins in parallel through all 4 validation gates and rank them
+    Scan {
+        #[arg(long, default_value = "BTC,ETH,SOL,BNB,DOGE,ADA")]
+        symbols: String,
+        #[arg(long, default_value = "4h")]
+        interval: String,
+        #[arg(long, default_value_t = 1095)]
+        days: u64,
+        #[arg(long, default_value = "ema")]
+        strategy: String,
+        #[arg(long, default_value_t = 500)]
+        in_sample_perms: usize,
+        #[arg(long, default_value_t = 200)]
+        wf_perms: usize,
+        #[arg(long, default_value_t = 4.0)]
+        fee_bps: f64,
+        #[arg(long, default_value_t = 2.0)]
+        slippage_bps: f64,
+        #[arg(long)]
+        report: Option<PathBuf>,
     },
     /// Run live paper trading against Hyperliquid public prices with a daily-loss kill switch
     Paper {
@@ -252,6 +273,97 @@ async fn main() -> Result<()> {
                 if let Some(ref html_path) = report {
                     println!("HTML dashboard written to: {}", html_path.display());
                 }
+            }
+        }
+        Commands::Scan {
+            symbols,
+            interval,
+            days,
+            strategy,
+            in_sample_perms,
+            wf_perms,
+            fee_bps,
+            slippage_bps,
+            report,
+        } => {
+            let kind = StrategyKind::parse(&strategy)?;
+            let step_bars = ((30.0 * bars_per_year(&interval)) / 365.25).round() as usize;
+            let vcfg = ValidationConfig {
+                backtest: BacktestConfig {
+                    fee_bps,
+                    slippage_bps,
+                    leverage: 1.0,
+                    bars_per_year: bars_per_year(&interval),
+                },
+                in_sample_perms,
+                wf_perms,
+                wf_step_bars: step_bars.max(15),
+                seed: 42,
+            };
+
+            let mut results = Vec::new();
+            for raw_sym in symbols.split(',') {
+                let sym = raw_sym.trim();
+                if sym.is_empty() {
+                    continue;
+                }
+                match fetch_or_load_candles(&cli.cache_dir, sym, &interval, days, false).await {
+                    Ok(series) => {
+                        let res = run_four_gates(sym, &interval, kind, &series.candles, vcfg);
+                        results.push(res);
+                    }
+                    Err(err) => {
+                        eprintln!("Skipping {sym}: {err}");
+                    }
+                }
+            }
+
+            results.sort_by(|a, b| {
+                b.overall_passed.cmp(&a.overall_passed).then_with(|| {
+                    b.gate3
+                        .oos_metrics
+                        .sharpe
+                        .partial_cmp(&a.gate3.oos_metrics.sharpe)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+            });
+
+            println!("==============================================================================");
+            println!(
+                "nullgate Multi-Coin Scan | {} markets | {} | {}",
+                results.len(),
+                interval,
+                kind.name()
+            );
+            println!("==============================================================================");
+            println!(
+                "{:<6} {:<6} {:>9} {:>9} {:>9} {:>8} {:>8} {:>8}",
+                "COIN", "GATES", "OOS RET", "BUY&HOLD", "ALPHA", "SHARPE", "G2 P", "TIME"
+            );
+            for r in &results {
+                let gp = [r.gate1.passed, r.gate2.passed, r.gate3.passed, r.gate4.passed]
+                    .iter()
+                    .filter(|&&p| p)
+                    .count();
+                let ret = r.gate3.oos_metrics.total_return_pct;
+                let bh = r.gate3.oos_buy_hold_return_pct;
+                let alpha = ret - bh;
+                println!(
+                    "{:<6} {}/4    {:>+8.1}% {:>+8.1}% {:>+8.1}% {:>8.2} {:>8.4} {:>6}ms",
+                    r.symbol,
+                    gp,
+                    ret,
+                    bh,
+                    alpha,
+                    r.gate3.oos_metrics.sharpe,
+                    r.gate2.p_value,
+                    r.total_elapsed_ms
+                );
+            }
+
+            if let Some(ref html_path) = report {
+                write_multi_coin_report(&results, html_path)?;
+                println!("Multi-coin HTML dashboard written to: {}", html_path.display());
             }
         }
         Commands::Paper {
