@@ -19,14 +19,14 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: "Sora", "Segoe UI", system-ui, -apple-system, sans-serif;
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
 }
 button { cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
 .mono {
-  font-family: "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+  font-family: "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
 }
 .pass { color: var(--pass); }
@@ -87,7 +87,7 @@ h1 { margin: 0; font-size: 16px; letter-spacing: 0.06em; font-weight: 800; }
   font-weight: 700;
   padding: 2px 7px;
   letter-spacing: 0.05em;
-  font-family: "Cascadia Mono", ui-monospace, monospace;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
 }
 .pill.pass { background: var(--pass-dim); color: var(--pass); }
 .pill.fail { background: var(--fail-dim); color: var(--fail); }

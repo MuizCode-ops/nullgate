@@ -252,7 +252,7 @@
         ctx.stroke();
 
         ctx.fillStyle = okNode ? '#34d399' : '#fb7185';
-        ctx.font = '700 9.5px "Cascadia Mono", Consolas, monospace';
+        ctx.font = '700 9.5px "IBM Plex Mono", Consolas, monospace';
         ctx.textAlign = 'center';
         ctx.fillText(nodes[n].label, np.x, np.y + 3.5);
       }
@@ -267,14 +267,14 @@
       ctx.stroke();
 
       ctx.fillStyle = '#e6eef7';
-      ctx.font = '700 12px "Cascadia Mono", Consolas, monospace';
+      ctx.font = '700 12px "IBM Plex Mono", Consolas, monospace';
       ctx.textAlign = 'center';
       ctx.fillText(coreTitle, cx, cy - 6);
       ctx.fillStyle = overallPassed ? '#34d399' : '#fb7185';
-      ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
+      ctx.font = '700 10px "IBM Plex Mono", Consolas, monospace';
       ctx.fillText(coreSub, cx, cy + 10);
       ctx.fillStyle = '#6e839b';
-      ctx.font = '10px "Cascadia Mono", Consolas, monospace';
+      ctx.font = '10px "IBM Plex Mono", Consolas, monospace';
       ctx.fillText(coreMeta, cx, cy + 24);
 
       if (running) {

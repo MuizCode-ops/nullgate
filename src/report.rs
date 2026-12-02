@@ -171,6 +171,9 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Sora:wght@400;600;700;800&display=swap" />
 <title>NULLGATE // {symbol} {interval} {strategy}</title>
 <style>{css}</style>
 </head>
@@ -529,6 +532,9 @@ pub fn write_multi_coin_report(reports: &[ValidationReport], path: &Path) -> Res
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Sora:wght@400;600;700;800&display=swap" />
 <title>NULLGATE // MULTI-COIN SCANNER ({strategy} {interval})</title>
 <style>{css}</style>
 </head>
