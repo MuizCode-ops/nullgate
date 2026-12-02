@@ -2,6 +2,7 @@ mod data;
 mod engine;
 mod gates;
 mod mcp;
+mod paper;
 mod report;
 mod strategy;
 
@@ -10,6 +11,7 @@ use clap::{Parser, Subcommand};
 use data::{bars_per_year, fetch_or_load_candles};
 use engine::{run_backtest, BacktestConfig};
 use gates::{run_four_gates, ValidationConfig};
+use paper::{run_paper_loop, PaperConfig};
 use report::write_html_report;
 use std::path::PathBuf;
 use strategy::{StrategyKind, StrategyParams};
@@ -85,6 +87,32 @@ enum Commands {
         report: Option<PathBuf>,
         #[arg(long)]
         json: bool,
+    },
+    /// Run live paper trading against Hyperliquid public prices with a daily-loss kill switch
+    Paper {
+        #[arg(long, default_value = "BTC")]
+        symbol: String,
+        #[arg(long, default_value = "15m")]
+        interval: String,
+        #[arg(long, default_value = "ema")]
+        strategy: String,
+        #[arg(long, default_value_t = 20)]
+        p1: usize,
+        #[arg(long, default_value_t = 50)]
+        p2: usize,
+        #[arg(long, default_value_t = 1000.0)]
+        capital: f64,
+        #[arg(long, default_value_t = 1.0)]
+        leverage: f64,
+        #[arg(long, default_value_t = 3.0)]
+        max_daily_loss_pct: f64,
+        #[arg(long, default_value_t = 30)]
+        poll_secs: u64,
+        /// Stop after N polls (0 = run continuously)
+        #[arg(long, default_value_t = 0)]
+        max_ticks: usize,
+        #[arg(long, default_value = "paper_ledger.jsonl")]
+        ledger: PathBuf,
     },
     /// Start the JSON-RPC 2.0 stdio MCP server for AI agents
     Mcp,
@@ -225,6 +253,36 @@ async fn main() -> Result<()> {
                     println!("HTML dashboard written to: {}", html_path.display());
                 }
             }
+        }
+        Commands::Paper {
+            symbol,
+            interval,
+            strategy,
+            p1,
+            p2,
+            capital,
+            leverage,
+            max_daily_loss_pct,
+            poll_secs,
+            max_ticks,
+            ledger,
+        } => {
+            let kind = StrategyKind::parse(&strategy)?;
+            let pcfg = PaperConfig {
+                symbol,
+                interval,
+                params: StrategyParams { kind, p1, p2 },
+                initial_capital: capital,
+                leverage,
+                fee_bps: 4.0,
+                slippage_bps: 2.0,
+                max_daily_loss_pct,
+                poll_secs,
+                max_ticks,
+                ledger_path: ledger,
+                cache_dir: cli.cache_dir,
+            };
+            run_paper_loop(pcfg).await?;
         }
         Commands::Mcp => {
             mcp::run_mcp_server(cli.cache_dir).await?;
