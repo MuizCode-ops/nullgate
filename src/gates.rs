@@ -38,6 +38,8 @@ pub struct Gate3Result {
     pub folds: usize,
     pub oos_metrics: BacktestMetrics,
     pub oos_equity: Vec<f64>,
+    pub oos_candles: Vec<Candle>,
+    pub oos_positions: Vec<i8>,
     pub reason: String,
 }
 
@@ -165,7 +167,7 @@ fn run_walk_forward(
     step_bars: usize,
     cfg: BacktestConfig,
     record_equity: bool,
-) -> (BacktestMetrics, Vec<f64>, usize) {
+) -> (BacktestMetrics, Vec<f64>, Vec<i8>, usize) {
     let n = candles.len();
     let step = step_bars.max(10);
     let mut oos_positions = vec![0i8; n];
@@ -180,8 +182,6 @@ fn run_walk_forward(
         last_params = best_params;
 
         let fold_end = (fold_start + step).min(n);
-        // Generate signals using warmup prefix so indicators are initialized at fold_start,
-        // without touching any bars beyond fold_end.
         let warmup = 180.min(fold_start);
         let eval_slice = &candles[(fold_start - warmup)..fold_end];
         let slice_pos = generate_positions(eval_slice, best_params);
@@ -193,14 +193,15 @@ fn run_walk_forward(
         fold_start = fold_end;
     }
 
+    let oos_pos_slice = oos_positions[train_bars..].to_vec();
     let (metrics, eq) = evaluate_positions(
         &candles[train_bars..],
-        &oos_positions[train_bars..],
+        &oos_pos_slice,
         last_params,
         cfg,
         record_equity,
     );
-    (metrics, eq, folds)
+    (metrics, eq, oos_pos_slice, folds)
 }
 
 pub fn run_four_gates(
@@ -299,7 +300,7 @@ pub fn run_four_gates(
     };
 
     // --- GATE 3: Rolling Walk-Forward Out-of-Sample ---
-    let (wf_metrics, wf_equity, folds) =
+    let (wf_metrics, wf_equity, wf_positions, folds) =
         run_walk_forward(candles, &grid, train_bars, vcfg.wf_step_bars, vcfg.backtest, true);
     let real_wf_sharpe = objective_score(&wf_metrics);
     let g3_pass = real_wf_sharpe >= 0.50 && wf_metrics.total_return_pct > 0.0;
@@ -315,12 +316,17 @@ pub fn run_four_gates(
         )
     };
 
+    let oos_slice = &candles[train_bars..];
+    let chart_keep = oos_slice.len().min(120);
+    let chart_start = oos_slice.len().saturating_sub(chart_keep);
     let gate3 = Gate3Result {
         passed: g3_pass,
         oos_bars: n - train_bars,
         folds,
         oos_metrics: wf_metrics,
         oos_equity: wf_equity,
+        oos_candles: oos_slice[chart_start..].to_vec(),
+        oos_positions: wf_positions[chart_start..].to_vec(),
         reason: g3_reason,
     };
 
@@ -331,7 +337,7 @@ pub fn run_four_gates(
         .map(|i| {
             let mut rng = StdRng::seed_from_u64(vcfg.seed.wrapping_add(i as u64 * 104_729 + 99));
             let perm = permute_candles(candles, train_bars, &mut rng);
-            let (m, _, _) =
+            let (m, _, _, _) =
                 run_walk_forward(&perm, &grid, train_bars, vcfg.wf_step_bars, vcfg.backtest, false);
             objective_score(&m)
         })
