@@ -31,34 +31,37 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
     let sweep_vals: Vec<f64> = report.gate1.sweep.iter().map(|m| m.sharpe).collect();
     let spark_g1 = build_sparkline_svg(&sweep_vals, report.gate1.passed);
     let spark_g2 = build_sparkline_svg(
-        &report.gate2.permuted_sharpes[..report.gate2.permuted_sharpes.len().min(60)],
+        &report.gate2.permuted_sharpes[..report.gate2.permuted_sharpes.len().min(64)],
         report.gate2.passed,
     );
     let spark_g3 = build_sparkline_svg(&report.gate3.oos_equity, report.gate3.passed);
     let spark_g4 = build_sparkline_svg(
-        &report.gate4.permuted_sharpes[..report.gate4.permuted_sharpes.len().min(60)],
+        &report.gate4.permuted_sharpes[..report.gate4.permuted_sharpes.len().min(64)],
         report.gate4.passed,
     );
 
-    let mut right_cards = String::new();
-    for m in report.gate1.sweep.iter().take(5) {
+    let mut right_rows = String::new();
+    for (idx, m) in report.gate1.sweep.iter().take(5).enumerate() {
         let ret_cls = if m.total_return_pct >= 0.0 {
             "pass"
         } else {
             "fail"
         };
-        let badge_cls = if m.sharpe >= 0.70 { "pass" } else { "fail" };
-        let badge_txt = if m.sharpe >= 0.70 { "PASS" } else { "WEAK" };
-        right_cards.push_str(&format!(
-            "<div class='feed-card'>\
-               <div class='feed-top'>\
-                 <span class='mono feed-title'>{params}</span>\
-                 <span class='pill {badge_cls}'>{badge_txt}</span>\
+        let rank_cls = if idx == 0 { "teal" } else { "muted-pill" };
+        right_rows.push_str(&format!(
+            "<div class='cand-row'>\
+               <div class='cand-top'>\
+                 <span class='mono cand-name'>{params}</span>\
+                 <span class='pill {rank_cls}'>#{rank}</span>\
                </div>\
-               <div class='feed-mid mono {ret_cls}'>{ret:+.2}%</div>\
-               <div class='feed-sub mono'>Sharpe {sharpe:.2} | PF {pf:.2} | DD -{dd:.1}% | {trades}t</div>\
+               <div class='cand-mid'>\
+                 <span class='mono {ret_cls}' style='font-size:15px;font-weight:700;'>{ret:+.2}%</span>\
+                 <span class='mono' style='font-size:11px;color:var(--muted);'>S {sharpe:.2}</span>\
+               </div>\
+               <div class='cand-sub mono'>PF {pf:.2} · DD -{dd:.1}% · {trades} trades</div>\
              </div>\n",
             params = m.params,
+            rank = idx + 1,
             ret = m.total_return_pct,
             sharpe = m.sharpe,
             pf = m.profit_factor,
@@ -105,7 +108,7 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
         .iter()
         .copied()
         .filter(|v| v.is_finite())
-        .take(260)
+        .take(360)
         .collect();
     let ring_json = serde_json::to_string(&ring_sample).unwrap_or_else(|_| "[]".into());
     let eq_json = serde_json::to_string(&report.gate3.oos_equity).unwrap_or_else(|_| "[]".into());
@@ -120,22 +123,22 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>NULLGATE // {symbol} {interval} {strategy} QUANT LAB</title>
+<title>NULLGATE // {symbol} {interval} {strategy}</title>
 <style>
   :root {{
-    --bg: #070b10;
-    --panel: #0d131c;
-    --panel-2: #121a26;
-    --border: #1c2838;
-    --border-hi: #2a3c54;
-    --text: #e8f0f7;
-    --muted: #8295ab;
+    --bg: #06090e;
+    --surface: #0a0f16;
+    --surface-2: #0f1722;
+    --line: #182332;
+    --line-hi: #25364d;
+    --text: #e6eef7;
+    --muted: #6e839b;
     --teal: #2dd4bf;
-    --teal-dim: rgba(45, 212, 191, 0.13);
+    --teal-dim: rgba(45, 212, 191, 0.12);
     --pass: #34d399;
-    --pass-dim: rgba(52, 211, 153, 0.14);
+    --pass-dim: rgba(52, 211, 153, 0.12);
     --fail: #fb7185;
-    --fail-dim: rgba(251, 113, 133, 0.14);
+    --fail-dim: rgba(251, 113, 133, 0.12);
     --gold: #fbbf24;
   }}
   * {{ box-sizing: border-box; }}
@@ -143,16 +146,14 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
     margin: 0;
     background: var(--bg);
     color: var(--text);
-    font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
-    line-height: 1.45;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
   }}
   button {{ cursor: pointer; }}
-  button:focus-visible {{
-    outline: 2px solid var(--teal);
-    outline-offset: 2px;
-  }}
+  button:focus-visible {{ outline: 2px solid var(--teal); outline-offset: 2px; }}
   .mono {{
-    font-family: "Cascadia Mono", "SFMono-Regular", Consolas, ui-monospace, monospace;
+    font-family: "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
     font-variant-numeric: tabular-nums;
   }}
   .pass {{ color: var(--pass); }}
@@ -160,10 +161,14 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
   .teal {{ color: var(--teal); }}
   .gold {{ color: var(--gold); }}
 
-  .desk {{
-    max-width: 1340px;
+  /* Architectural single-frame hairline desk (no nested card-in-card clutter) */
+  .shell {{
+    max-width: 1360px;
     margin: 0 auto;
-    padding: 16px 18px 36px;
+    border-left: 1px solid var(--line);
+    border-right: 1px solid var(--line);
+    min-height: 100vh;
+    background: var(--surface);
   }}
 
   header.topbar {{
@@ -172,159 +177,154 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
     align-items: center;
     justify-content: space-between;
     gap: 14px;
-    padding: 12px 16px;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    margin-bottom: 10px;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--line);
   }}
-  .brand-block {{
+  .brand {{
     display: flex;
     align-items: center;
     gap: 12px;
   }}
   .brand-mark {{
-    width: 34px;
-    height: 34px;
-    border-radius: 6px;
-    background: var(--teal-dim);
+    width: 30px;
+    height: 30px;
     border: 1px solid var(--teal);
+    background: var(--teal-dim);
     color: var(--teal);
     display: grid;
     place-items: center;
     font-weight: 800;
-    font-size: 13px;
+    font-size: 12px;
   }}
   h1 {{
     margin: 0;
-    font-size: 18px;
-    letter-spacing: 0.03em;
+    font-size: 16px;
+    letter-spacing: 0.06em;
     font-weight: 800;
   }}
   .brand-sub {{
-    font-size: 11.5px;
+    font-size: 11px;
     color: var(--muted);
-    letter-spacing: 0.03em;
+    letter-spacing: 0.04em;
   }}
   .top-stats {{
     display: flex;
     flex-wrap: wrap;
-    gap: 20px;
-    align-items: center;
+    gap: 24px;
   }}
-  .tstat-lbl {{
+  .ts-lbl {{
     display: block;
-    font-size: 10.5px;
+    font-size: 10px;
     color: var(--muted);
-    letter-spacing: 0.06em;
+    letter-spacing: 0.08em;
   }}
-  .tstat-val {{ font-size: 15px; font-weight: 700; }}
+  .ts-val {{ font-size: 14px; font-weight: 700; }}
 
   .ribbon {{
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
-    padding: 7px 12px;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    font-size: 11.5px;
-    color: var(--muted);
-    margin-bottom: 12px;
-  }}
-  .ribbon-tag {{
-    padding: 2px 8px;
-    border-radius: 4px;
-    font-weight: 700;
-    font-size: 10.5px;
-    letter-spacing: 0.05em;
-  }}
-  .ribbon-tag.pass {{ background: var(--pass-dim); color: var(--pass); }}
-  .ribbon-tag.fail {{ background: var(--fail-dim); color: var(--fail); }}
-
-  .summary-row {{
-    display: grid;
-    grid-template-columns: 1fr 1fr;
     gap: 12px;
-    margin-bottom: 12px;
-  }}
-  .panel {{
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 14px 16px;
-  }}
-  .panel-kicker {{
+    padding: 7px 20px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg);
     font-size: 11px;
     color: var(--muted);
-    letter-spacing: 0.07em;
+  }}
+  .pill {{
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    letter-spacing: 0.05em;
+    font-family: "Cascadia Mono", ui-monospace, monospace;
+  }}
+  .pill.pass {{ background: var(--pass-dim); color: var(--pass); }}
+  .pill.fail {{ background: var(--fail-dim); color: var(--fail); }}
+  .pill.teal {{ background: var(--teal-dim); color: var(--teal); }}
+  .pill.muted-pill {{ background: var(--surface-2); color: var(--muted); }}
+
+  /* Top KPI Split */
+  .kpi-row {{
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border-bottom: 1px solid var(--line);
+  }}
+  .kpi-cell {{
+    padding: 16px 20px;
+  }}
+  .kpi-cell:first-child {{
+    border-right: 1px solid var(--line);
+  }}
+  .kicker {{
+    font-size: 10.5px;
+    color: var(--muted);
+    letter-spacing: 0.08em;
     text-transform: uppercase;
-    margin-bottom: 8px;
     display: flex;
     justify-content: space-between;
-    align-items: center;
+    margin-bottom: 6px;
   }}
   .hero-num {{
-    font-size: 32px;
+    font-size: 34px;
     font-weight: 800;
     letter-spacing: -0.02em;
-    line-height: 1.15;
+    line-height: 1.1;
     margin-bottom: 10px;
   }}
-  .sub-bar {{
+  .meta-line {{
     display: flex;
     justify-content: space-between;
-    align-items: center;
-    background: var(--panel-2);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    padding: 7px 10px;
-    font-size: 12px;
+    font-size: 11.5px;
     color: var(--muted);
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
   }}
-  .gate-split-nums {{
+  .split-nums {{
     display: flex;
     justify-content: space-between;
     align-items: baseline;
     margin-bottom: 10px;
   }}
-  .split-big {{ font-size: 24px; font-weight: 800; }}
+  .split-big {{ font-size: 26px; font-weight: 800; }}
   .ratio-track {{
-    height: 8px;
-    border-radius: 4px;
+    height: 6px;
     background: var(--fail);
     overflow: hidden;
-    margin-bottom: 8px;
+    margin-bottom: 10px;
   }}
   .ratio-fill {{ height: 100%; background: var(--pass); }}
 
-  /* Center Stage with Curved Bezier Filaments into 3D-Tilted Orbital Ring */
+  /* Center 3-Column Stage (Frameless Left Feeds | Seamless 3D Torus | Hairline Right Candidates) */
+  .stage-wrap {{
+    border-bottom: 1px solid var(--line);
+    padding: 14px 20px 18px;
+  }}
   .stage {{
     display: grid;
-    grid-template-columns: 260px 1fr 270px;
-    gap: 10px;
+    grid-template-columns: 230px 1fr 250px;
+    gap: 0;
     align-items: stretch;
-    margin-bottom: 12px;
   }}
   .spark-col {{
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 8px;
+    padding: 12px 0;
   }}
-  .spark-item {{
-    background: var(--panel-2);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 8px 10px;
+  .spark-row {{
+    padding: 6px 0;
+    border-bottom: 1px solid rgba(24, 35, 50, 0.7);
   }}
+  .spark-row:last-child {{ border-bottom: none; }}
   .spark-head {{
     display: flex;
     justify-content: space-between;
-    font-size: 11px;
-    margin-bottom: 4px;
+    font-size: 10.5px;
+    letter-spacing: 0.05em;
+    margin-bottom: 2px;
   }}
+
   .ring-stage {{
     display: flex;
     flex-direction: column;
@@ -334,63 +334,56 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
   }}
   #ringCanvas {{
     width: 100%;
-    max-width: 560px;
-    height: 340px;
+    height: 350px;
     display: block;
   }}
   .ring-controls {{
     display: flex;
-    gap: 10px;
+    gap: 12px;
     align-items: center;
-    margin-top: 4px;
+    margin-top: 2px;
   }}
   .ctrl-btn {{
-    background: var(--panel-2);
-    color: var(--text);
-    border: 1px solid var(--border-hi);
-    border-radius: 5px;
-    padding: 6px 12px;
-    min-height: 36px;
-    font-size: 11.5px;
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid var(--line-hi);
+    padding: 5px 12px;
+    min-height: 34px;
+    font-size: 11px;
     font-weight: 600;
   }}
   .ctrl-btn:hover {{ border-color: var(--teal); color: var(--teal); }}
 
-  .feed-col {{
+  .cand-col {{
+    border-left: 1px solid var(--line);
+    padding-left: 16px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    justify-content: space-between;
   }}
-  .feed-card {{
-    background: var(--panel-2);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 8px 11px;
+  .cand-row {{
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
   }}
-  .feed-top {{
+  .cand-row:last-child {{ border-bottom: none; }}
+  .cand-top, .cand-mid {{
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 3px;
   }}
-  .feed-title {{ font-size: 12px; font-weight: 700; }}
-  .feed-mid {{ font-size: 15px; font-weight: 700; }}
-  .feed-sub {{ font-size: 10.5px; color: var(--muted); margin-top: 2px; }}
-  .pill {{
-    font-size: 10px;
-    font-weight: 700;
-    padding: 2px 6px;
-    border-radius: 4px;
-    font-family: "Cascadia Mono", ui-monospace, monospace;
-  }}
-  .pill.pass {{ background: var(--pass-dim); color: var(--pass); }}
-  .pill.fail {{ background: var(--fail-dim); color: var(--fail); }}
-  .pill.teal {{ background: var(--teal-dim); color: var(--teal); }}
+  .cand-name {{ font-size: 12px; font-weight: 700; }}
+  .cand-sub {{ font-size: 10.5px; color: var(--muted); margin-top: 2px; }}
 
+  /* Bottom Split: Decision Log | Tabbed Charts */
   .bottom-row {{
     display: grid;
-    grid-template-columns: 1fr 1.25fr;
-    gap: 12px;
+    grid-template-columns: 1fr 1.35fr;
+  }}
+  .bottom-cell {{
+    padding: 16px 20px;
+  }}
+  .bottom-cell:first-child {{
+    border-right: 1px solid var(--line);
   }}
   .log-list {{
     list-style: none;
@@ -398,74 +391,68 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    max-height: 330px;
-    overflow-y: auto;
   }}
   .log-line {{
     display: grid;
     grid-template-columns: 54px 1fr auto;
-    gap: 8px;
+    gap: 10px;
     align-items: center;
-    font-size: 12px;
-    padding: 7px 9px;
-    background: var(--panel-2);
-    border-radius: 4px;
-    border: 1px solid var(--border);
+    font-size: 11.5px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
   }}
-  .log-msg {{ color: var(--text); }}
+  .log-line:last-child {{ border-bottom: none; }}
 
   .tab-bar {{
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    gap: 6px;
-    margin-bottom: 10px;
+    border: 1px solid var(--line);
+    margin-bottom: 12px;
   }}
   .tab-btn {{
-    background: var(--panel-2);
+    background: var(--bg);
     color: var(--muted);
-    border: 1px solid var(--border);
-    border-radius: 5px;
+    border: none;
+    border-right: 1px solid var(--line);
     padding: 8px 6px;
-    min-height: 40px;
-    font-size: 11.5px;
+    min-height: 38px;
+    font-size: 11px;
     font-weight: 700;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.06em;
   }}
+  .tab-btn:last-child {{ border-right: none; }}
   .tab-btn[aria-selected="true"] {{
     background: var(--teal);
-    color: #070b10;
-    border-color: var(--teal);
+    color: #06090e;
   }}
   .tab-pane {{ display: none; }}
   .tab-pane.active {{ display: block; }}
   .readout {{
-    font-size: 11.5px;
+    font-size: 11px;
     color: var(--muted);
     margin-bottom: 6px;
-    min-height: 18px;
+    min-height: 16px;
   }}
   .hist-pair {{
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 10px;
+    gap: 12px;
   }}
 
   .table-scroll {{
-    max-height: 270px;
+    max-height: 260px;
     overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: 6px;
+    border-top: 1px solid var(--line);
   }}
-  table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 11.5px; }}
   th, td {{
-    padding: 7px 10px;
-    border-bottom: 1px solid var(--border);
+    padding: 7px 8px;
+    border-bottom: 1px solid var(--line);
     text-align: left;
     white-space: nowrap;
   }}
   th {{
-    background: var(--panel-2);
+    background: var(--bg);
     color: var(--muted);
     position: sticky;
     top: 0;
@@ -481,22 +468,27 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
   td.num, th.num {{ text-align: right; }}
 
   footer {{
-    margin-top: 16px;
-    text-align: center;
-    font-size: 11.5px;
+    border-top: 1px solid var(--line);
+    padding: 12px 20px;
+    font-size: 11px;
     color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
   }}
 
   @media (max-width: 980px) {{
-    .summary-row, .stage, .bottom-row, .hist-pair {{ grid-template-columns: 1fr; }}
-    .ring-stage {{ min-height: 290px; }}
+    .kpi-row, .stage, .bottom-row, .hist-pair {{ grid-template-columns: 1fr; }}
+    .kpi-cell:first-child, .bottom-cell:first-child {{ border-right: none; border-bottom: 1px solid var(--line); }}
+    .cand-col {{ border-left: none; border-top: 1px solid var(--line); padding-left: 0; padding-top: 12px; }}
   }}
 </style>
 </head>
 <body>
-<div class="desk">
+<div class="shell">
   <header class="topbar">
-    <div class="brand-block">
+    <div class="brand">
       <div class="brand-mark mono" aria-hidden="true">NG</div>
       <div>
         <h1 class="mono"><span class="teal">NULLGATE</span> // QUANT LAB</h1>
@@ -504,15 +496,15 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
       </div>
     </div>
     <div class="top-stats mono">
-      <div><span class="tstat-lbl">GATE 2 P-VAL</span><span class="tstat-val {g2_cls}">{g2_p:.4}</span></div>
-      <div><span class="tstat-lbl">OOS SHARPE</span><span class="tstat-val {g3_cls}">{g3_sharpe:.2}</span></div>
-      <div><span class="tstat-lbl">BARS</span><span class="tstat-val">{bars}</span></div>
-      <div><span class="tstat-lbl">RUNTIME</span><span class="tstat-val teal">{elapsed} ms</span></div>
+      <div><span class="ts-lbl">GATE 2 P-VAL</span><span class="ts-val {g2_cls}">{g2_p:.4}</span></div>
+      <div><span class="ts-lbl">OOS SHARPE</span><span class="ts-val {g3_cls}">{g3_sharpe:.2}</span></div>
+      <div><span class="ts-lbl">BARS</span><span class="ts-val">{bars}</span></div>
+      <div><span class="ts-lbl">RUNTIME</span><span class="ts-val teal">{elapsed} ms</span></div>
     </div>
   </header>
 
   <div class="ribbon mono" role="status">
-    <span class="ribbon-tag {verdict_cls}">{verdict_tag}</span>
+    <span class="pill {verdict_cls}">{verdict_tag}</span>
     <span>BEST SETTING: {g1_best} ({g1_ret:+.1}%)</span>
     <span>|</span>
     <span>PLATEAU: {g1_plat:.0}% OF {g1_grid}</span>
@@ -520,78 +512,78 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
     <span>WALK-FORWARD: {g3_folds} FOLDS ({g3_ret:+.1}% OOS)</span>
   </div>
 
-  <section class="summary-row" aria-label="Primary metrics">
-    <div class="panel">
-      <div class="panel-kicker mono"><span>OUT-OF-SAMPLE WALK-FORWARD RETURN</span><span>{g3_bars} UNSEEN BARS</span></div>
+  <section class="kpi-row" aria-label="Primary metrics">
+    <div class="kpi-cell">
+      <div class="kicker mono"><span>OUT-OF-SAMPLE WALK-FORWARD RETURN</span><span>{g3_bars} UNSEEN BARS</span></div>
       <div class="hero-num mono {g3_ret_cls}">{g3_ret:+.2}%</div>
-      <div class="sub-bar mono">
+      <div class="meta-line mono">
         <span>In-Sample Best: <strong class="teal">{g1_ret:+.2}%</strong></span>
         <span>Max Drawdown: <strong class="fail">-{g3_dd:.1}%</strong></span>
       </div>
     </div>
-    <div class="panel">
-      <div class="panel-kicker mono"><span>4-GATE SURVIVAL RATIO</span><span>SEQUENTIAL STATISTICAL FILTER</span></div>
-      <div class="gate-split-nums mono">
-        <div><span class="split-big pass">{gates_passed}</span> <span style="font-size:12px;color:var(--muted)">PASSED</span></div>
-        <div><span class="split-big fail">{gates_failed}</span> <span style="font-size:12px;color:var(--muted)">FAILED</span></div>
+    <div class="kpi-cell">
+      <div class="kicker mono"><span>4-GATE SURVIVAL RATIO</span><span>SEQUENTIAL STATISTICAL FILTER</span></div>
+      <div class="split-nums mono">
+        <div><span class="split-big pass">{gates_passed}</span> <span style="font-size:11px;color:var(--muted)">PASSED</span></div>
+        <div><span class="split-big fail">{gates_failed}</span> <span style="font-size:11px;color:var(--muted)">FAILED</span></div>
       </div>
       <div class="ratio-track" aria-hidden="true"><div class="ratio-fill" style="width:{pass_bar_pct:.1}%"></div></div>
-      <div class="sub-bar mono">
+      <div class="meta-line mono">
         <span>Gate 2: {g2_beat}/{g2_n} noise beat real</span>
         <span>Gate 4: {g4_beat}/{g4_n} noise beat OOS</span>
       </div>
     </div>
   </section>
 
-  <section class="panel" style="margin-bottom:12px;" aria-label="Permutation orbital field and gate feeds">
-    <div class="panel-kicker mono">
+  <section class="stage-wrap" aria-label="3D orbital permutation field">
+    <div class="kicker mono" style="margin-bottom:4px;">
       <span>ORBITAL PERMUTATION FIELD · {g2_n} IN-SAMPLE · {g4_n} WALK-FORWARD</span>
       <span class="{verdict_cls}">{verdict_tag}</span>
     </div>
     <div class="stage">
       <div class="spark-col">
-        <div class="spark-item">
+        <div class="spark-row">
           <div class="spark-head mono"><span>01 PLATEAU</span><span class="{g1_cls}">S {g1_sharpe:.2}</span></div>
           {spark_g1}
         </div>
-        <div class="spark-item">
+        <div class="spark-row">
           <div class="spark-head mono"><span>02 PERM x{g2_n}</span><span class="{g2_cls}">p={g2_p:.4}</span></div>
           {spark_g2}
         </div>
-        <div class="spark-item">
+        <div class="spark-row">
           <div class="spark-head mono"><span>03 WALK-FWD</span><span class="{g3_cls}">{g3_ret:+.1}%</span></div>
           {spark_g3}
         </div>
-        <div class="spark-item">
+        <div class="spark-row">
           <div class="spark-head mono"><span>04 WF PERM</span><span class="{g4_cls}">p={g4_p:.4}</span></div>
           {spark_g4}
         </div>
       </div>
 
       <div class="ring-stage">
-        <canvas id="ringCanvas" width="560" height="340" role="img" aria-label="3D tilted Monte Carlo orbital ring with Bezier filaments and G1 to G4 status nodes"></canvas>
+        <canvas id="ringCanvas" role="img" aria-label="3D volumetric Monte Carlo permutation torus with orbiting gate status nodes"></canvas>
         <div class="ring-controls">
           <button type="button" class="ctrl-btn mono" id="toggleRingBtn">Pause Orbit</button>
-          <span class="mono" style="font-size:11px;color:var(--muted);">Emerald strand = strategy beat shuffle · Rose = shuffle beat strategy</span>
+          <span class="mono" style="font-size:10.5px;color:var(--muted);">Emerald fibers = beat random · Rose = beaten by noise</span>
         </div>
       </div>
 
-      <div class="feed-col">
-        <div class="panel-kicker mono" style="margin-bottom:2px;"><span>TOP TESTED SETTINGS</span></div>
-        {right_cards}
+      <div class="cand-col">
+        <div class="kicker mono" style="margin-bottom:2px;"><span>TOP TESTED SETTINGS</span></div>
+        {right_rows}
       </div>
     </div>
   </section>
 
-  <section class="bottom-row" aria-label="Decision log and interactive analysis">
-    <div class="panel">
-      <div class="panel-kicker mono"><span>DECISION LOG · NULLGATE</span><span>DETERMINISTIC AUDIT</span></div>
+  <section class="bottom-row" aria-label="Decision log and interactive charts">
+    <div class="bottom-cell">
+      <div class="kicker mono"><span>DECISION LOG · NULLGATE</span><span>DETERMINISTIC AUDIT</span></div>
       <ul class="log-list mono">
         {decision_log}
       </ul>
     </div>
 
-    <div class="panel">
+    <div class="bottom-cell">
       <div class="tab-bar" role="tablist" aria-label="Analysis views">
         <button type="button" class="tab-btn mono" role="tab" aria-selected="true" data-tab="pane-chart">CHART</button>
         <button type="button" class="tab-btn mono" role="tab" aria-selected="false" data-tab="pane-eq">EQUITY</button>
@@ -600,7 +592,7 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
       </div>
 
       <div id="pane-chart" class="tab-pane active" role="tabpanel">
-        <div class="readout mono">{symbol} {interval} recent out-of-sample OHLC candles · L = walk-forward long entry · S = short entry</div>
+        <div class="readout mono">{symbol} {interval} recent out-of-sample OHLC candles · L = long entry · S = short entry</div>
         {candle_svg}
       </div>
 
@@ -610,14 +602,14 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
       </div>
 
       <div id="pane-perm" class="tab-pane" role="tabpanel">
-        <div class="readout mono">Gold line = real strategy Sharpe. Further right past the grey noise bars means stronger edge.</div>
+        <div class="readout mono">Gold line = real strategy Sharpe. Further right past the slate noise bars means real edge.</div>
         <div class="hist-pair">
           <div>
-            <div class="readout mono" style="color:var(--gold);">Gate 2 ({g2_n} shuffles) · p = {g2_p:.4}</div>
+            <div class="readout mono gold">Gate 2 ({g2_n} shuffles) · p = {g2_p:.4}</div>
             {g2_hist}
           </div>
           <div>
-            <div class="readout mono" style="color:var(--gold);">Gate 4 ({g4_n} WF shuffles) · p = {g4_p:.4}</div>
+            <div class="readout mono gold">Gate 4 ({g4_n} WF shuffles) · p = {g4_p:.4}</div>
             {g4_hist}
           </div>
         </div>
@@ -645,7 +637,8 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
   </section>
 
   <footer class="mono">
-    NULLGATE · Parallel Rust + Rayon Statistical Validation · Research and paper simulation only, not financial advice.
+    <span>NULLGATE · Deterministic Parallel Rust (Rayon) Validation Engine</span>
+    <span>Research &amp; simulation only, not financial advice</span>
   </footer>
 </div>
 
@@ -707,7 +700,7 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
     }});
   }});
 
-  // 4. 3D-Tilted Orbital Permutation Ring + Curved Bezier Filaments + Orbiting G1-G4 Nodes
+  // 4. HiDPI 3D Volumetric Torus Mesh + Seamless Curved Filaments
   var canvas = document.getElementById('ringCanvas');
   var toggleBtn = document.getElementById('toggleRingBtn');
   if (canvas && canvas.getContext) {{
@@ -722,6 +715,20 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
     var running = !reduced;
     var phase = 0;
 
+    function resizeCanvas() {{
+      var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      var rect = canvas.getBoundingClientRect();
+      var cssW = Math.max(320, rect.width || 560);
+      var cssH = 350;
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return {{ w: cssW, h: cssH }};
+    }}
+
+    var dims = resizeCanvas();
+    window.addEventListener('resize', function() {{ dims = resizeCanvas(); if (!running) draw(); }});
+
     if (!running && toggleBtn) toggleBtn.textContent = 'Play Orbit';
     if (toggleBtn) {{
       toggleBtn.addEventListener('click', function() {{
@@ -731,114 +738,136 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
       }});
     }}
 
+    // Project a 3D point on a tilted torus (R major radius, r minor tube radius)
+    function projectTorus(u, v, R, r, cx, cy, tiltX, tiltZ) {{
+      var x0 = (R + r * Math.cos(v)) * Math.cos(u);
+      var y0 = (R + r * Math.cos(v)) * Math.sin(u);
+      var z0 = r * Math.sin(v);
+      // Tilt around X then Z
+      var y1 = y0 * Math.cos(tiltX) - z0 * Math.sin(tiltX);
+      var z1 = y0 * Math.sin(tiltX) + z0 * Math.cos(tiltX);
+      var x2 = x0 * Math.cos(tiltZ) - y1 * Math.sin(tiltZ);
+      var y2 = x0 * Math.sin(tiltZ) + y1 * Math.cos(tiltZ);
+      var persp = 460 / (460 - z1);
+      return {{ x: cx + x2 * persp, y: cy + y2 * persp, z: z1 }};
+    }}
+
     function draw() {{
-      var w = canvas.width, h = canvas.height;
+      var w = dims.w, h = dims.h;
       var cx = w * 0.54, cy = h * 0.50;
       ctx.clearRect(0, 0, w, h);
 
-      // Curved Bezier signal filaments flowing from the 4 left gate sparklines into the ring
-      var leftYs = [46, 128, 212, 294];
+      // Seamless Bezier filaments starting flush from left edge (x=0) right into the torus rim
+      var leftYs = [44, 128, 214, 298];
       for (var g = 0; g < 4; g++) {{
         var sy = leftYs[g];
         var passed = gateFlags[g];
-        var targetAngle = Math.PI * (0.78 + g * 0.14);
-        var tx = cx + Math.cos(targetAngle) * 142;
-        var ty = cy + Math.sin(targetAngle) * 142 * 0.68;
-        ctx.strokeStyle = passed ? 'rgba(52, 211, 153, 0.55)' : 'rgba(45, 212, 191, 0.28)';
-        ctx.lineWidth = passed ? 1.8 : 1.1;
+        var targetU = Math.PI * (0.82 + g * 0.12);
+        var pt = projectTorus(targetU, 0, 122, 24, cx, cy, 0.82, -0.14);
+        ctx.strokeStyle = passed ? 'rgba(52, 211, 153, 0.50)' : 'rgba(45, 212, 191, 0.26)';
+        ctx.lineWidth = passed ? 1.5 : 1.0;
         ctx.beginPath();
-        ctx.moveTo(6, sy);
-        ctx.bezierCurveTo(85, sy, cx - 185, ty, tx, ty);
+        ctx.moveTo(0, sy);
+        ctx.bezierCurveTo(w * 0.14, sy, cx - 175, pt.y, pt.x, pt.y);
         ctx.stroke();
 
-        ctx.fillStyle = passed ? '#34d399' : '#fb7185';
+        ctx.fillStyle = passed ? '#34d399' : '#2dd4bf';
         ctx.beginPath();
-        ctx.arc(8, sy, 4, 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, 2.5, 0, Math.PI * 2);
         ctx.fill();
       }}
 
-      // Outer 3D-tilted orbital track
-      ctx.strokeStyle = 'rgba(45, 212, 191, 0.22)';
-      ctx.lineWidth = 1;
+      // Subtle radial core aura
+      var aura = ctx.createRadialGradient(cx, cy, 12, cx, cy, 155);
+      aura.addColorStop(0, overallPassed ? 'rgba(52, 211, 153, 0.16)' : 'rgba(45, 212, 191, 0.12)');
+      aura.addColorStop(0.55, 'rgba(45, 212, 191, 0.04)');
+      aura.addColorStop(1, 'rgba(6, 9, 14, 0)');
+      ctx.fillStyle = aura;
       ctx.beginPath();
-      ctx.ellipse(cx, cy, 162, 112, -0.10, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.arc(cx, cy, 155, 0, Math.PI * 2);
+      ctx.fill();
 
-      // 3D-tilted permutation torus strands (each strand = 1 real Monte Carlo shuffle)
+      // Volumetric 3D silk torus mesh: 54 helical silk threads sampled from real permutation data
       var count = Math.max(1, perms.length);
-      var tilt = 0.66;
-      for (var i = 0; i < count; i++) {{
-        var s = perms[i];
-        var angle = (i / count) * Math.PI * 2 + phase * (0.22 + (i % 5) * 0.035);
-        var beatReal = s >= realSharpe;
-        var rBase = 96 + ((i * 19) % 42);
-        var x1 = cx + Math.cos(angle) * (rBase - 14);
-        var y1 = cy + Math.sin(angle) * (rBase - 14) * tilt;
-        var x2 = cx + Math.cos(angle + 0.36) * (rBase + 10);
-        var y2 = cy + Math.sin(angle + 0.36) * (rBase + 10) * tilt;
+      var R = Math.min(118, w * 0.23);
+      var rTube = R * 0.31;
+      var tiltX = 0.84;
+      var tiltZ = -0.14;
 
-        ctx.strokeStyle = beatReal ? 'rgba(251, 113, 133, 0.34)' : 'rgba(52, 211, 153, 0.30)';
-        ctx.lineWidth = 1.15;
+      for (var sIdx = 0; sIdx < 72; sIdx++) {{
+        var pVal = perms[sIdx % count];
+        var beatReal = pVal >= realSharpe;
+        var uOffset = (sIdx / 72) * Math.PI * 2 + phase * 0.55;
+        var vOffset = (sIdx * 1.618) % (Math.PI * 2);
+        var radiusJitter = rTube * (0.72 + ((sIdx * 13) % 10) * 0.045);
+
         ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.quadraticCurveTo(
-          cx + Math.cos(angle + 0.18) * (rBase + 18),
-          cy + Math.sin(angle + 0.18) * (rBase + 18) * tilt,
-          x2, y2
-        );
+        for (var seg = 0; seg <= 28; seg++) {{
+          var t = seg / 28;
+          var u = uOffset + t * Math.PI * 1.45;
+          var v = vOffset + t * Math.PI * 4.0 + phase * 1.4;
+          var p = projectTorus(u, v, R, radiusJitter, cx, cy, tiltX, tiltZ);
+          if (seg === 0) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
+        }}
+        ctx.strokeStyle = beatReal ? 'rgba(251, 113, 133, 0.18)' : 'rgba(52, 211, 153, 0.20)';
+        ctx.lineWidth = 0.65;
         ctx.stroke();
       }}
 
-      // Orbiting G1..G4 status nodes along the outer perimeter
+      // Specular silver-teal dust particles embedded on the torus surface
+      for (var d = 0; d < 160; d++) {{
+        var du = (d * 2.39996) + phase * (0.35 + (d % 3) * 0.08);
+        var dv = (d * 1.17) + phase * 0.9;
+        var dp = projectTorus(du, dv, R, rTube * 0.96, cx, cy, tiltX, tiltZ);
+        var alpha = dp.z > 0 ? 0.55 : 0.18;
+        ctx.fillStyle = (perms[d % count] >= realSharpe)
+          ? 'rgba(251, 113, 133,' + alpha + ')'
+          : 'rgba(220, 245, 242,' + alpha + ')';
+        ctx.fillRect(dp.x, dp.y, 1.3, 1.3);
+      }}
+
+      // Orbiting G1..G4 nodes on the outer equatorial halo
       for (var n = 0; n < 4; n++) {{
-        var na = (n * Math.PI / 2) + phase * 0.32;
-        var nx = cx + Math.cos(na) * 162;
-        var ny = cy + Math.sin(na) * 112;
+        var na = (n * Math.PI / 2) + phase * 0.45;
+        var np = projectTorus(na, 0, R + 44, 0, cx, cy, tiltX, tiltZ);
         var ok = gateFlags[n];
-        ctx.fillStyle = '#0d131c';
+        ctx.fillStyle = '#0a0f16';
         ctx.strokeStyle = ok ? '#34d399' : '#fb7185';
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.arc(nx, ny, 14, 0, Math.PI * 2);
+        ctx.arc(np.x, np.y, 13, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
         ctx.fillStyle = ok ? '#34d399' : '#fb7185';
-        ctx.font = '700 10px ui-monospace, monospace';
+        ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
         ctx.textAlign = 'center';
-        ctx.fillText('G' + (n + 1), nx, ny + 3.5);
+        ctx.fillText('G' + (n + 1), np.x, np.y + 3.5);
       }}
 
-      // Center core readout
-      var grad = ctx.createRadialGradient(cx, cy, 8, cx, cy, 62);
-      grad.addColorStop(0, overallPassed ? 'rgba(52, 211, 153, 0.28)' : 'rgba(45, 212, 191, 0.22)');
-      grad.addColorStop(1, 'rgba(7, 11, 16, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 62, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#0d131c';
+      // Clean inner core badge
+      ctx.fillStyle = '#06090e';
       ctx.strokeStyle = overallPassed ? '#34d399' : '#2dd4bf';
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(cx, cy, 48, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 46, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#e8f0f7';
-      ctx.font = '700 13px ui-monospace, monospace';
+      ctx.fillStyle = '#e6eef7';
+      ctx.font = '700 12px "Cascadia Mono", Consolas, monospace';
       ctx.textAlign = 'center';
       ctx.fillText(symbol + ' · NG', cx, cy - 6);
       ctx.fillStyle = overallPassed ? '#34d399' : '#fb7185';
-      ctx.font = '700 10.5px ui-monospace, monospace';
-      ctx.fillText(verdictLabel, cx, cy + 11);
-      ctx.fillStyle = '#8295ab';
-      ctx.font = '10px ui-monospace, monospace';
-      ctx.fillText('p=' + {g2_p:.4}.toFixed(4), cx, cy + 25);
+      ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
+      ctx.fillText(verdictLabel, cx, cy + 10);
+      ctx.fillStyle = '#6e839b';
+      ctx.font = '10px "Cascadia Mono", Consolas, monospace';
+      ctx.fillText('p=' + {g2_p:.4}.toFixed(4), cx, cy + 24);
 
       if (running) {{
-        phase += 0.0045;
+        phase += 0.005;
         requestAnimationFrame(draw);
       }}
     }}
@@ -887,7 +916,7 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
         spark_g2 = spark_g2,
         spark_g3 = spark_g3,
         spark_g4 = spark_g4,
-        right_cards = right_cards,
+        right_rows = right_rows,
         decision_log = decision_log,
         candle_svg = candle_svg,
         eq_svg = eq_svg,
@@ -909,7 +938,7 @@ fn build_decision_log(report: &ValidationReport) -> String {
         format!(
             "<li class='log-line'>\
                <span class='pill {cls}'>{tag}</span>\
-               <span class='log-msg'>{msg}</span>\
+               <span>{msg}</span>\
                <span class='{cls}'>{right}</span>\
              </li>\n"
         )
@@ -993,8 +1022,8 @@ fn build_candlestick_svg(candles: &[Candle], positions: &[i8]) -> String {
         let p = max_p - (k as f64 / 3.0) * span;
         let y = y_of(p);
         grid.push_str(&format!(
-            "<line x1='{pad_l}' y1='{y:.1}' x2='{x2}' y2='{y:.1}' stroke='#1c2838' stroke-width='1' />\
-             <text x='{tx:.1}' y='{ty:.1}' fill='#8295ab' font-size='10' font-family='ui-monospace,monospace'>{p:.1}</text>",
+            "<line x1='{pad_l}' y1='{y:.1}' x2='{x2}' y2='{y:.1}' stroke='#182332' stroke-width='1' />\
+             <text x='{tx:.1}' y='{ty:.1}' fill='#6e839b' font-size='10' font-family='Consolas,monospace'>{p:.1}</text>",
             x2 = w - pad_r,
             tx = w - pad_r + 6.0,
             ty = y + 3.5
@@ -1011,7 +1040,6 @@ fn build_candlestick_svg(candles: &[Candle], positions: &[i8]) -> String {
         let is_up = c.close >= c.open;
         let col = if is_up { "#34d399" } else { "#fb7185" };
 
-        // Volume bar at bottom
         let vh = (c.volume / max_vol) * 28.0;
         let vy = (h - 10.0) - vh;
         shapes.push_str(&format!(
@@ -1019,14 +1047,12 @@ fn build_candlestick_svg(candles: &[Candle], positions: &[i8]) -> String {
             vx = cx - body_w * 0.5
         ));
 
-        // Wick
         let y_hi = y_of(c.high);
         let y_lo = y_of(c.low);
         shapes.push_str(&format!(
             "<line x1='{cx:.1}' y1='{y_hi:.1}' x2='{cx:.1}' y2='{y_lo:.1}' stroke='{col}' stroke-width='1' />"
         ));
 
-        // Body
         let y_o = y_of(c.open);
         let y_c = y_of(c.close);
         let top = y_o.min(y_c);
@@ -1036,7 +1062,6 @@ fn build_candlestick_svg(candles: &[Candle], positions: &[i8]) -> String {
             bx = cx - body_w * 0.5
         ));
 
-        // Walk-forward entry markers (L / S) when position changes
         let cur_pos = positions.get(i).copied().unwrap_or(0);
         let prev_pos = if i > 0 {
             positions.get(i - 1).copied().unwrap_or(0)
@@ -1047,19 +1072,19 @@ fn build_candlestick_svg(candles: &[Candle], positions: &[i8]) -> String {
             if cur_pos > 0 {
                 let my = (y_lo + 11.0).min(h - 38.0);
                 shapes.push_str(&format!(
-                    "<text x='{cx:.1}' y='{my:.1}' fill='#34d399' font-size='9' font-weight='700' font-family='ui-monospace,monospace' text-anchor='middle'>L</text>"
+                    "<text x='{cx:.1}' y='{my:.1}' fill='#34d399' font-size='9' font-weight='700' font-family='Consolas,monospace' text-anchor='middle'>L</text>"
                 ));
             } else {
                 let my = (y_hi - 4.0).max(11.0);
                 shapes.push_str(&format!(
-                    "<text x='{cx:.1}' y='{my:.1}' fill='#fb7185' font-size='9' font-weight='700' font-family='ui-monospace,monospace' text-anchor='middle'>S</text>"
+                    "<text x='{cx:.1}' y='{my:.1}' fill='#fb7185' font-size='9' font-weight='700' font-family='Consolas,monospace' text-anchor='middle'>S</text>"
                 ));
             }
         }
     }
 
     format!(
-        "<svg viewBox='0 0 {w} {h}' width='100%' height='245' role='img' aria-label='Out-of-sample OHLC candlestick chart with walk-forward entries' xmlns='http://www.w3.org/2000/svg'>\
+        "<svg viewBox='0 0 {w} {h}' width='100%' height='245' role='img' aria-label='Out-of-sample OHLC candlestick chart' xmlns='http://www.w3.org/2000/svg'>\
          {grid}{shapes}\
          </svg>"
     )
@@ -1067,7 +1092,7 @@ fn build_candlestick_svg(candles: &[Candle], positions: &[i8]) -> String {
 
 fn build_sparkline_svg(values: &[f64], positive: bool) -> String {
     if values.len() < 2 {
-        return "<svg viewBox='0 0 220 32' width='100%' height='32'></svg>".to_string();
+        return "<svg viewBox='0 0 210 34' width='100%' height='34'></svg>".to_string();
     }
     let min_v = values.iter().copied().fold(f64::INFINITY, f64::min);
     let max_v = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -1075,14 +1100,14 @@ fn build_sparkline_svg(values: &[f64], positive: bool) -> String {
     let step = (values.len() / 60).max(1);
     let mut pts = String::new();
     for (i, &v) in values.iter().enumerate().step_by(step) {
-        let x = 4.0 + (i as f64 / (values.len() - 1) as f64) * 212.0;
-        let y = 4.0 + (1.0 - (v - min_v) / span) * 24.0;
+        let x = 2.0 + (i as f64 / (values.len() - 1) as f64) * 206.0;
+        let y = 4.0 + (1.0 - (v - min_v) / span) * 26.0;
         pts.push_str(&format!("{x:.1},{y:.1} "));
     }
     let stroke = if positive { "#34d399" } else { "#2dd4bf" };
     format!(
-        "<svg viewBox='0 0 220 32' width='100%' height='32' aria-hidden='true' xmlns='http://www.w3.org/2000/svg'>\
-         <polyline fill='none' stroke='{stroke}' stroke-width='1.6' points='{pts}' />\
+        "<svg viewBox='0 0 210 34' width='100%' height='34' aria-hidden='true' xmlns='http://www.w3.org/2000/svg'>\
+         <polyline fill='none' stroke='{stroke}' stroke-width='1.4' points='{pts}' />\
          </svg>"
     )
 }
@@ -1130,8 +1155,8 @@ fn build_equity_svg(curve: &[f64]) -> String {
         let y = y_of(v);
         let pct = (v - 1.0) * 100.0;
         grid.push_str(&format!(
-            "<line x1='{pad_l}' y1='{y:.1}' x2='{x2}' y2='{y:.1}' stroke='#1c2838' stroke-width='1' />\
-             <text x='{tx}' y='{ty:.1}' fill='#8295ab' font-size='10' font-family='ui-monospace,monospace' text-anchor='end'>{pct:+.0}%</text>",
+            "<line x1='{pad_l}' y1='{y:.1}' x2='{x2}' y2='{y:.1}' stroke='#182332' stroke-width='1' />\
+             <text x='{tx}' y='{ty:.1}' fill='#6e839b' font-size='10' font-family='Consolas,monospace' text-anchor='end'>{pct:+.0}%</text>",
             x2 = w - pad_r,
             tx = pad_l - 6.0,
             ty = y + 3.5
@@ -1141,7 +1166,7 @@ fn build_equity_svg(curve: &[f64]) -> String {
     format!(
         "<svg id='eqSvg' viewBox='0 0 {w} {h}' width='100%' height='235' role='img' aria-label='Walk-forward equity curve' xmlns='http://www.w3.org/2000/svg'>\
          {grid}\
-         <line x1='{pad_l}' y1='{base_y:.1}' x2='{x2}' y2='{base_y:.1}' stroke='#8295ab' stroke-opacity='0.5' stroke-dasharray='4 4' />\
+         <line x1='{pad_l}' y1='{base_y:.1}' x2='{x2}' y2='{base_y:.1}' stroke='#6e839b' stroke-opacity='0.5' stroke-dasharray='4 4' />\
          <polygon points='{area_pts}' fill='{fill}' />\
          <polyline fill='none' stroke='{stroke}' stroke-width='2' points='{pts}' />\
          <line id='eqCross' x1='{pad_l}' y1='{pad_t}' x2='{pad_l}' y2='{yb}' stroke='#2dd4bf' stroke-width='1.2' opacity='0' />\
@@ -1184,7 +1209,7 @@ fn build_histogram_svg(samples: &[f64], real_val: f64) -> String {
         let x = pad_l + i as f64 * bar_w;
         let y = pad_t + (plot_h - bh);
         bars.push_str(&format!(
-            "<rect x='{x:.1}' y='{y:.1}' width='{bw:.1}' height='{bh:.1}' fill='#2a3c54' rx='1.5' />",
+            "<rect x='{x:.1}' y='{y:.1}' width='{bw:.1}' height='{bh:.1}' fill='#25364d' rx='1' />",
             bw = (bar_w - 2.0).max(1.0)
         ));
     }
@@ -1200,12 +1225,12 @@ fn build_histogram_svg(samples: &[f64], real_val: f64) -> String {
 
     format!(
         "<svg viewBox='0 0 {w} {h}' width='100%' height='195' role='img' aria-label='Monte Carlo permutation histogram' xmlns='http://www.w3.org/2000/svg'>\
-         <line x1='{pad_l}' y1='{yb}' x2='{x2}' y2='{yb}' stroke='#1c2838' stroke-width='1' />\
+         <line x1='{pad_l}' y1='{yb}' x2='{x2}' y2='{yb}' stroke='#182332' stroke-width='1' />\
          {bars}\
          <line x1='{real_x:.1}' y1='{pad_t}' x2='{real_x:.1}' y2='{yb}' stroke='#fbbf24' stroke-width='2.2' />\
-         <text x='{real_x:.1}' y='14' fill='#fbbf24' font-size='10.5' font-weight='700' font-family='ui-monospace,monospace' text-anchor='{anchor}'>REAL ({real_val:.2})</text>\
-         <text x='{pad_l}' y='{xl}' fill='#8295ab' font-size='10' font-family='ui-monospace,monospace'>{min_v:.2}</text>\
-         <text x='{x2}' y='{xl}' fill='#8295ab' font-size='10' font-family='ui-monospace,monospace' text-anchor='end'>{max_v:.2}</text>\
+         <text x='{real_x:.1}' y='14' fill='#fbbf24' font-size='10.5' font-weight='700' font-family='Consolas,monospace' text-anchor='{anchor}'>REAL ({real_val:.2})</text>\
+         <text x='{pad_l}' y='{xl}' fill='#6e839b' font-size='10' font-family='Consolas,monospace'>{min_v:.2}</text>\
+         <text x='{x2}' y='{xl}' fill='#6e839b' font-size='10' font-family='Consolas,monospace' text-anchor='end'>{max_v:.2}</text>\
          </svg>",
         x2 = w - pad_r,
         yb = h - pad_b,
