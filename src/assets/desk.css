@@ -19,11 +19,11 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: "Sora", "Segoe UI", system-ui, -apple-system, sans-serif;
-  line-height: 1.4;
+  font-family: "Instrument Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
-button { cursor: pointer; }
+button { cursor: pointer; font-family: inherit; }
 button:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
 .mono {
   font-family: "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
@@ -64,11 +64,11 @@ header.topbar {
   font-weight: 800;
   font-size: 12px;
 }
-h1 { margin: 0; font-size: 16px; letter-spacing: 0.06em; font-weight: 800; }
-.brand-sub { font-size: 11px; color: var(--muted); letter-spacing: 0.04em; }
+h1 { margin: 0; font-size: 17px; letter-spacing: -0.02em; font-weight: 700; }
+.brand-sub { font-size: 12px; color: var(--muted); letter-spacing: 0; }
 .top-stats { display: flex; flex-wrap: wrap; gap: 24px; }
-.ts-lbl { display: block; font-size: 10px; color: var(--muted); letter-spacing: 0.08em; }
-.ts-val { font-size: 14px; font-weight: 700; }
+.ts-lbl { display: block; font-size: 11px; color: var(--muted); font-weight: 500; letter-spacing: 0.01em; }
+.ts-val { font-size: 14px; font-weight: 600; }
 
 .ribbon {
   display: flex;
@@ -102,10 +102,10 @@ h1 { margin: 0; font-size: 16px; letter-spacing: 0.06em; font-weight: 800; }
 .kpi-cell { padding: 16px 20px; }
 .kpi-cell:first-child { border-right: 1px solid var(--line); }
 .kicker {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-weight: 600;
+  letter-spacing: 0.01em;
   display: flex;
   justify-content: space-between;
   margin-bottom: 6px;
@@ -216,9 +216,9 @@ h1 { margin: 0; font-size: 16px; letter-spacing: 0.06em; font-weight: 800; }
   border-right: 1px solid var(--line);
   padding: 8px 6px;
   min-height: 38px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 .tab-btn:last-child { border-right: none; }
 .tab-btn[aria-selected="true"] { background: var(--teal); color: #06090e; }

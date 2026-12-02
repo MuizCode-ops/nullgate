@@ -173,7 +173,7 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Sora:wght@400;600;700;800&display=swap" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600;700&display=swap" />
 <title>NULLGATE // {symbol} {interval} {strategy}</title>
 <style>{css}</style>
 </head>
@@ -183,15 +183,15 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
     <div class="brand">
       <div class="brand-mark mono" aria-hidden="true">NG</div>
       <div>
-        <h1 class="mono"><span class="teal">NULLGATE</span> // QUANT LAB</h1>
-        <div class="brand-sub mono">4-GATE MONTE CARLO PERMUTATION VALIDATOR · {symbol} {interval} · {strategy}</div>
+        <h1><span class="teal">nullgate</span> Quant Lab</h1>
+        <div class="brand-sub">4-Gate Monte Carlo Permutation Validator · <span class="mono">{symbol} {interval}</span> · {strategy}</div>
       </div>
     </div>
-    <div class="top-stats mono">
-      <div><span class="ts-lbl">GATE 2 P-VAL</span><span class="ts-val {g2_cls}">{g2_p:.4}</span></div>
-      <div><span class="ts-lbl">OOS SHARPE</span><span class="ts-val {g3_cls}">{g3_sharpe:.2}</span></div>
-      <div><span class="ts-lbl">ALPHA VS B&amp;H</span><span class="ts-val {alpha_cls}">{alpha_pct:+.1}%</span></div>
-      <div><span class="ts-lbl">RUNTIME</span><span class="ts-val teal">{elapsed} ms</span></div>
+    <div class="top-stats">
+      <div><span class="ts-lbl">Gate 2 p-value</span><span class="ts-val mono {g2_cls}">{g2_p:.4}</span></div>
+      <div><span class="ts-lbl">OOS Sharpe</span><span class="ts-val mono {g3_cls}">{g3_sharpe:.2}</span></div>
+      <div><span class="ts-lbl">Alpha vs B&amp;H</span><span class="ts-val mono {alpha_cls}">{alpha_pct:+.1}%</span></div>
+      <div><span class="ts-lbl">Runtime</span><span class="ts-val mono teal">{elapsed} ms</span></div>
     </div>
   </header>
 
@@ -276,10 +276,10 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
 
     <div class="bottom-cell">
       <div class="tab-bar" role="tablist" aria-label="Analysis views">
-        <button type="button" class="tab-btn mono" role="tab" aria-selected="true" data-tab="pane-chart">CHART</button>
-        <button type="button" class="tab-btn mono" role="tab" aria-selected="false" data-tab="pane-eq">EQUITY</button>
-        <button type="button" class="tab-btn mono" role="tab" aria-selected="false" data-tab="pane-perm">PERMUTATIONS</button>
-        <button type="button" class="tab-btn mono" role="tab" aria-selected="false" data-tab="pane-sweep">SWEEP</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="pane-chart">Chart</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="pane-eq">Equity</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="pane-perm">Permutations</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="pane-sweep">Sweep</button>
       </div>
 
       <div id="pane-chart" class="tab-pane active" role="tabpanel">
@@ -534,7 +534,7 @@ pub fn write_multi_coin_report(reports: &[ValidationReport], path: &Path) -> Res
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Sora:wght@400;600;700;800&display=swap" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600;700&display=swap" />
 <title>NULLGATE // MULTI-COIN SCANNER ({strategy} {interval})</title>
 <style>{css}</style>
 </head>
@@ -544,15 +544,15 @@ pub fn write_multi_coin_report(reports: &[ValidationReport], path: &Path) -> Res
     <div class="brand">
       <div class="brand-mark mono" aria-hidden="true">NG</div>
       <div>
-        <h1 class="mono"><span class="teal">NULLGATE</span> // MULTI-COIN SCANNER</h1>
-        <div class="brand-sub mono">{n_coins} MARKETS · {interval} · {strategy} · PARALLEL 4-GATE VALIDATION</div>
+        <h1><span class="teal">nullgate</span> Multi-Coin Scanner</h1>
+        <div class="brand-sub">{n_coins} markets · <span class="mono">{interval}</span> · {strategy} · Parallel 4-gate validation</div>
       </div>
     </div>
-    <div class="top-stats mono">
-      <div><span class="ts-lbl">SURVIVORS</span><span class="ts-val {surv_cls}">{survivors}/{n_coins}</span></div>
-      <div><span class="ts-lbl">AVG OOS RET</span><span class="ts-val {avg_cls}">{avg_oos:+.1}%</span></div>
-      <div><span class="ts-lbl">TOP ASSET</span><span class="ts-val teal">{top_sym}</span></div>
-      <div><span class="ts-lbl">TOTAL TIME</span><span class="ts-val teal">{total_ms} ms</span></div>
+    <div class="top-stats">
+      <div><span class="ts-lbl">Survivors</span><span class="ts-val mono {surv_cls}">{survivors}/{n_coins}</span></div>
+      <div><span class="ts-lbl">Avg OOS Return</span><span class="ts-val mono {avg_cls}">{avg_oos:+.1}%</span></div>
+      <div><span class="ts-lbl">Top Asset</span><span class="ts-val mono teal">{top_sym}</span></div>
+      <div><span class="ts-lbl">Total Time</span><span class="ts-val mono teal">{total_ms} ms</span></div>
     </div>
   </header>
 
