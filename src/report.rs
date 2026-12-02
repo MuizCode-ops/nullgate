@@ -4,57 +4,61 @@ use std::fs;
 use std::path::Path;
 
 pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
-    let verdict_status = if report.overall_passed {
+    let verdict_tag = if report.overall_passed {
         "SURVIVED ALL 4 GATES"
     } else {
         "REJECTED: DO NOT DEPLOY"
     };
-    let verdict_class = if report.overall_passed { "pass" } else { "fail" };
+    let verdict_cls = if report.overall_passed { "mint" } else { "coral" };
 
-    let plain_summary = build_plain_english_summary(report);
+    let gates_passed = [
+        report.gate1.passed,
+        report.gate2.passed,
+        report.gate3.passed,
+        report.gate4.passed,
+    ]
+    .iter()
+    .filter(|&&p| p)
+    .count();
+    let pass_bar_pct = (gates_passed as f64 / 4.0) * 100.0;
+
     let eq_svg = build_equity_svg(&report.gate3.oos_equity);
-    let g2_hist = build_histogram_svg(
-        &report.gate2.permuted_sharpes,
-        report.gate2.real_sharpe,
-        "Gate 2",
+    let g2_hist = build_histogram_svg(&report.gate2.permuted_sharpes, report.gate2.real_sharpe);
+    let g4_hist = build_histogram_svg(&report.gate4.permuted_sharpes, report.gate4.real_wf_sharpe);
+
+    // Mini sparklines for the 4 left-column Gate Feeds (derived from real sweep, perms, equity)
+    let sweep_vals: Vec<f64> = report.gate1.sweep.iter().map(|m| m.sharpe).collect();
+    let spark_g1 = build_sparkline_svg(&sweep_vals, report.gate1.passed);
+    let spark_g2 = build_sparkline_svg(
+        &report.gate2.permuted_sharpes[..report.gate2.permuted_sharpes.len().min(60)],
+        report.gate2.passed,
     );
-    let g4_hist = build_histogram_svg(
-        &report.gate4.permuted_sharpes,
-        report.gate4.real_wf_sharpe,
-        "Gate 4",
+    let spark_g3 = build_sparkline_svg(&report.gate3.oos_equity, report.gate3.passed);
+    let spark_g4 = build_sparkline_svg(
+        &report.gate4.permuted_sharpes[..report.gate4.permuted_sharpes.len().min(60)],
+        report.gate4.passed,
     );
 
-    let max_abs_sharpe = report
-        .gate1
-        .sweep
-        .iter()
-        .map(|m| m.sharpe.abs())
-        .fold(0.5_f64, f64::max);
-
-    let mut sweep_rows = String::new();
-    for m in report.gate1.sweep.iter().take(15) {
-        let bar_pct = ((m.sharpe.abs() / max_abs_sharpe) * 100.0).clamp(2.0, 100.0);
-        let bar_cls = if m.sharpe >= 0.0 { "pos" } else { "neg" };
+    // Right-column Top Parameter Cards (real Gate 1 sweep entries)
+    let mut right_cards = String::new();
+    for m in report.gate1.sweep.iter().take(5) {
         let ret_cls = if m.total_return_pct >= 0.0 {
-            "num pos-txt"
+            "mint"
         } else {
-            "num neg-txt"
+            "coral"
         };
-        sweep_rows.push_str(&format!(
-            "<tr data-ret='{:.6}' data-sharpe='{:.6}' data-pf='{:.6}' data-dd='{:.6}' data-trades='{}'>\
-             <td class='mono'>{}</td>\
-             <td class='{ret_cls}'>{ret:+.2}%</td>\
-             <td class='num'><div class='bar-cell'><span>{sharpe:.2}</span><span class='mini-track' aria-hidden='true'><span class='mini-fill {bar_cls}' style='width:{bar_pct:.1}%'></span></span></div></td>\
-             <td class='num'>{pf:.2}</td>\
-             <td class='num neg-txt'>-{dd:.2}%</td>\
-             <td class='num'>{trades}</td>\
-             </tr>\n",
-            m.total_return_pct,
-            m.sharpe,
-            m.profit_factor,
-            m.max_drawdown_pct,
-            m.num_trades,
-            m.params,
+        let badge_cls = if m.sharpe >= 0.70 { "mint" } else { "coral" };
+        let badge_txt = if m.sharpe >= 0.70 { "STRONG" } else { "WEAK" };
+        right_cards.push_str(&format!(
+            "<div class='feed-card'>\
+               <div class='feed-top'>\
+                 <span class='mono feed-title'>{params}</span>\
+                 <span class='pill {badge_cls}'>{badge_txt}</span>\
+               </div>\
+               <div class='feed-mid mono {ret_cls}'>{ret:+.2}%</div>\
+               <div class='feed-sub mono'>Sharpe {sharpe:.2} | PF {pf:.2} | DD -{dd:.1}% | {trades}t</div>\
+             </div>\n",
+            params = m.params,
             ret = m.total_return_pct,
             sharpe = m.sharpe,
             pf = m.profit_factor,
@@ -63,144 +67,75 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
         ));
     }
 
+    // Bottom-right full sweep table rows
+    let mut sweep_rows = String::new();
+    for m in report.gate1.sweep.iter().take(12) {
+        let ret_cls = if m.total_return_pct >= 0.0 {
+            "mint"
+        } else {
+            "coral"
+        };
+        sweep_rows.push_str(&format!(
+            "<tr data-ret='{:.6}' data-sharpe='{:.6}' data-pf='{:.6}' data-dd='{:.6}' data-trades='{}'>\
+               <td class='mono'>{params}</td>\
+               <td class='mono num {ret_cls}'>{ret:+.2}%</td>\
+               <td class='mono num'>{sharpe:.2}</td>\
+               <td class='mono num'>{pf:.2}</td>\
+               <td class='mono num coral'>-{dd:.1}%</td>\
+               <td class='mono num'>{trades}</td>\
+             </tr>\n",
+            m.total_return_pct,
+            m.sharpe,
+            m.profit_factor,
+            m.max_drawdown_pct,
+            m.num_trades,
+            params = m.params,
+            ret = m.total_return_pct,
+            sharpe = m.sharpe,
+            pf = m.profit_factor,
+            dd = m.max_drawdown_pct,
+            trades = m.num_trades,
+        ));
+    }
+
+    // Bottom-left real Decision & Audit Log
+    let decision_log = build_decision_log(report);
+
+    // Pass real permutation scores (capped to 240 points for smooth canvas ring rendering)
+    let ring_sample: Vec<f64> = report
+        .gate2
+        .permuted_sharpes
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite())
+        .take(240)
+        .collect();
+    let ring_json = serde_json::to_string(&ring_sample).unwrap_or_else(|_| "[]".into());
     let eq_json = serde_json::to_string(&report.gate3.oos_equity).unwrap_or_else(|_| "[]".into());
-
-    let gate_row = |num: &str, name: &str, passed: bool, stat: String, detail: String| -> String {
-        let cls = if passed { "pass" } else { "fail" };
-        let lbl = if passed { "PASS" } else { "FAIL" };
-        format!(
-            "<li class='gate-step {cls}'>\
-               <div class='gate-head'>\
-                 <span class='gate-id'>{num}</span>\
-                 <span class='gate-name'>{name}</span>\
-                 <span class='gate-stat mono'>{stat}</span>\
-                 <span class='gate-tag {cls}'>{lbl}</span>\
-               </div>\
-               <p class='gate-detail'>{detail}</p>\
-             </li>"
-        )
-    };
-
-    let gate_list = format!(
-        "{}\n{}\n{}\n{}",
-        gate_row(
-            "01",
-            "In-Sample Plateau",
-            report.gate1.passed,
-            format!("Sharpe {:.2}", report.gate1.best_metrics.sharpe),
-            format!(
-                "Best: {} ({:+.1}% return). {:.0}% of {} tested settings formed a stable plateau.",
-                report.gate1.best_params,
-                report.gate1.best_metrics.total_return_pct,
-                report.gate1.plateau_ratio * 100.0,
-                report.gate1.grid_size
-            ),
-        ),
-        gate_row(
-            "02",
-            "In-Sample Permutation",
-            report.gate2.passed,
-            format!("p = {:.4}", report.gate2.p_value),
-            format!(
-                "{} of {} random price shuffles beat the real Sharpe ({} ms). Pass requires p < 0.01.",
-                report.gate2.beaten_count,
-                report.gate2.permutations,
-                report.gate2.elapsed_ms
-            ),
-        ),
-        gate_row(
-            "03",
-            "Walk-Forward OOS",
-            report.gate3.passed,
-            format!("Sharpe {:.2}", report.gate3.oos_metrics.sharpe),
-            format!(
-                "{:+.1}% out-of-sample return across {} rolling folds (max drawdown -{:.1}%).",
-                report.gate3.oos_metrics.total_return_pct,
-                report.gate3.folds,
-                report.gate3.oos_metrics.max_drawdown_pct
-            ),
-        ),
-        gate_row(
-            "04",
-            "Walk-Forward Permutation",
-            report.gate4.passed,
-            format!("p = {:.4}", report.gate4.p_value),
-            format!(
-                "{} of {} shuffled futures beat real OOS Sharpe ({} ms). Pass requires p < {:.2}.",
-                report.gate4.beaten_count,
-                report.gate4.permutations,
-                report.gate4.elapsed_ms,
-                report.gate4.threshold_p
-            ),
-        ),
-    );
-
-    let g2_interp = if report.gate2.passed {
-        format!(
-            "The amber REAL line sits in the top {:.2}% of {} random charts. Statistically unlikely to be luck.",
-            report.gate2.p_value * 100.0,
-            report.gate2.permutations
-        )
-    } else {
-        format!(
-            "The amber REAL line sits inside the noise distribution: {} of {} random charts scored higher (no proven edge).",
-            report.gate2.beaten_count, report.gate2.permutations
-        )
-    };
-
-    let g4_interp = if report.gate4.passed {
-        format!(
-            "Out-of-sample walk-forward beat {:.1}% of {} shuffled futures (p = {:.4}).",
-            (1.0 - report.gate4.p_value) * 100.0,
-            report.gate4.permutations,
-            report.gate4.p_value
-        )
-    } else {
-        format!(
-            "{} of {} random futures beat the walk-forward run (p = {:.4}). Edge did not hold out-of-sample.",
-            report.gate4.beaten_count, report.gate4.permutations, report.gate4.p_value
-        )
-    };
 
     let html = format!(
         r#"<!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>nullgate: {symbol} {interval} {strategy} validation report</title>
+<title>NULLGATE // {symbol} {interval} {strategy} VALIDATION DESK</title>
 <style>
   :root {{
-    --bg: #090b0f;
-    --surface: #11151c;
-    --surface-2: #171d27;
-    --border: #232c3b;
-    --text: #eef2f6;
-    --muted: #93a1b5;
-    --pass: #22c55e;
-    --pass-bg: rgba(34, 197, 94, 0.11);
-    --fail: #f87171;
-    --fail-bg: rgba(248, 113, 113, 0.11);
-    --accent: #f59e0b;
-    --hist: #475569;
-    --grid: #1e2633;
-    --focus: #f59e0b;
-  }}
-  [data-theme="light"] {{
-    --bg: #f6f7f9;
-    --surface: #ffffff;
-    --surface-2: #f0f2f5;
-    --border: #d8dee6;
-    --text: #0f172a;
-    --muted: #475569;
-    --pass: #15803d;
-    --pass-bg: rgba(21, 128, 61, 0.10);
-    --fail: #b91c1c;
-    --fail-bg: rgba(185, 28, 28, 0.09);
-    --accent: #b45309;
-    --hist: #94a3b8;
-    --grid: #e2e8f0;
-    --focus: #b45309;
+    --bg: #0b0706;
+    --panel: #120c0a;
+    --panel-2: #19110e;
+    --border: #2c1e19;
+    --border-hi: #4a3026;
+    --text: #f3ece7;
+    --muted: #9a867c;
+    --copper: #e8734a;
+    --copper-dim: rgba(232, 115, 74, 0.14);
+    --mint: #2ee59d;
+    --mint-dim: rgba(46, 229, 157, 0.13);
+    --coral: #ff5c6c;
+    --coral-dim: rgba(255, 92, 108, 0.13);
+    --amber: #f5b942;
   }}
   * {{ box-sizing: border-box; }}
   body {{
@@ -208,406 +143,529 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
     background: var(--bg);
     color: var(--text);
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    line-height: 1.5;
-    -webkit-font-smoothing: antialiased;
+    line-height: 1.45;
   }}
-  button, a {{ cursor: pointer; }}
-  button:focus-visible, a:focus-visible, input:focus-visible {{
-    outline: 2px solid var(--focus);
+  button {{ cursor: pointer; }}
+  button:focus-visible {{
+    outline: 2px solid var(--copper);
     outline-offset: 2px;
   }}
-  .mono, .num {{
+  .mono {{
     font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
     font-variant-numeric: tabular-nums;
   }}
-  header.masthead {{
-    border-bottom: 1px solid var(--border);
-    background: var(--surface);
-  }}
-  .masthead-inner {{
-    max-width: 1200px;
+  .mint {{ color: var(--mint); }}
+  .coral {{ color: var(--coral); }}
+  .copper {{ color: var(--copper); }}
+  .amber {{ color: var(--amber); }}
+
+  .desk {{
+    max-width: 1320px;
     margin: 0 auto;
-    padding: 14px 24px;
+    padding: 16px 18px 36px;
+  }}
+
+  /* Top Command Header */
+  header.topbar {{
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
+    gap: 14px;
+    padding: 12px 16px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: 10px;
+  }}
+  .brand-block {{
+    display: flex;
+    align-items: center;
     gap: 12px;
   }}
-  .brand {{
-    display: flex;
-    align-items: baseline;
-    gap: 14px;
+  .brand-mark {{
+    width: 34px;
+    height: 34px;
+    border-radius: 6px;
+    background: var(--copper-dim);
+    border: 1px solid var(--copper);
+    color: var(--copper);
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    font-size: 14px;
   }}
-  .wordmark {{
-    font-weight: 700;
-    font-size: 16px;
-    letter-spacing: -0.02em;
+  h1 {{
+    margin: 0;
+    font-size: 18px;
+    letter-spacing: 0.04em;
+    font-weight: 800;
   }}
-  .meta-strip {{
-    font-size: 13px;
+  .brand-sub {{
+    font-size: 11.5px;
     color: var(--muted);
+    letter-spacing: 0.04em;
+  }}
+  .top-stats {{
     display: flex;
     flex-wrap: wrap;
-    gap: 12px;
+    gap: 20px;
+    align-items: center;
   }}
-  .theme-btn {{
-    background: var(--surface-2);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 8px 14px;
-    min-height: 44px;
-    font-size: 13px;
-    font-weight: 600;
-  }}
-  .theme-btn:hover {{ border-color: var(--muted); }}
-  main {{
-    max-width: 1200px;
-    margin: 0 auto;
-    padding: 28px 24px 56px;
-  }}
-  /* Asymmetric Decision Split */
-  .decision-split {{
-    display: grid;
-    grid-template-columns: 1.15fr 1fr;
-    gap: 24px;
-    margin-bottom: 36px;
-    align-items: start;
-  }}
-  .verdict-panel {{
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 24px;
-  }}
-  .verdict-kicker {{
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    margin-bottom: 8px;
-  }}
-  .verdict-kicker.pass {{ color: var(--pass); }}
-  .verdict-kicker.fail {{ color: var(--fail); }}
-  h1 {{
-    margin: 0 0 12px;
-    font-size: 28px;
-    line-height: 1.2;
-    letter-spacing: -0.025em;
-  }}
-  .plain-copy {{
-    margin: 0 0 20px;
-    color: var(--muted);
-    font-size: 15px;
-    max-width: 56ch;
-  }}
-  .key-strip {{
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 12px;
-    padding-top: 16px;
-    border-top: 1px solid var(--border);
-  }}
-  .kv-label {{
+  .tstat-lbl {{
     display: block;
-    font-size: 12px;
+    font-size: 10.5px;
     color: var(--muted);
-    margin-bottom: 2px;
+    letter-spacing: 0.06em;
   }}
-  .kv-val {{
-    font-size: 20px;
+  .tstat-val {{
+    font-size: 15px;
     font-weight: 700;
   }}
-  .pos-txt {{ color: var(--pass); }}
-  .neg-txt {{ color: var(--fail); }}
 
-  /* Sequential 4-Gate Funnel */
-  .gate-funnel {{
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    overflow: hidden;
-  }}
-  .gate-step {{
-    padding: 14px 18px;
-    border-bottom: 1px solid var(--border);
-  }}
-  .gate-step:last-child {{ border-bottom: none; }}
-  .gate-head {{
+  /* Status Ribbon */
+  .ribbon {{
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 10px;
-    margin-bottom: 4px;
-  }}
-  .gate-id {{
-    font-family: ui-monospace, monospace;
-    font-size: 12px;
+    padding: 7px 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 11.5px;
     color: var(--muted);
+    margin-bottom: 12px;
   }}
-  .gate-name {{
-    font-weight: 600;
-    font-size: 14px;
-    flex: 1;
-  }}
-  .gate-stat {{
-    font-size: 13px;
-    font-weight: 600;
-  }}
-  .gate-tag {{
-    font-size: 11px;
-    font-weight: 700;
-    padding: 2px 7px;
+  .ribbon-tag {{
+    padding: 2px 8px;
     border-radius: 4px;
+    font-weight: 700;
+    font-size: 10.5px;
+    letter-spacing: 0.05em;
   }}
-  .gate-tag.pass {{ background: var(--pass-bg); color: var(--pass); }}
-  .gate-tag.fail {{ background: var(--fail-bg); color: var(--fail); }}
-  .gate-detail {{
-    margin: 0;
-    font-size: 12.5px;
-    color: var(--muted);
-  }}
+  .ribbon-tag.mint {{ background: var(--mint-dim); color: var(--mint); }}
+  .ribbon-tag.coral {{ background: var(--coral-dim); color: var(--coral); }}
 
-  /* Sections */
-  section {{ margin-bottom: 36px; }}
-  .sec-head {{
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
+  /* Row 1: Two Summary Telemetry Panels */
+  .summary-row {{
+    display: grid;
+    grid-template-columns: 1fr 1fr;
     gap: 12px;
     margin-bottom: 12px;
   }}
-  h2 {{
-    margin: 0;
-    font-size: 17px;
-    letter-spacing: -0.015em;
-  }}
-  .sec-note {{
-    font-size: 13px;
-    color: var(--muted);
-  }}
-  .chart-frame {{
-    background: var(--surface);
+  .panel {{
+    background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 8px;
-    padding: 18px 18px 12px;
-    position: relative;
+    padding: 14px 16px;
   }}
-  .chart-readout {{
-    font-size: 12.5px;
+  .panel-kicker {{
+    font-size: 11px;
     color: var(--muted);
-    min-height: 20px;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
     margin-bottom: 6px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
   }}
-
-  /* Histograms */
-  .hist-grid {{
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 20px;
+  .hero-num {{
+    font-size: 32px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    margin-bottom: 10px;
   }}
-  .hist-caption {{
-    margin: 10px 0 0;
-    font-size: 13px;
+  .sub-bar {{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 7px 10px;
+    font-size: 12px;
     color: var(--muted);
   }}
+  .gate-split-nums {{
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 10px;
+  }}
+  .split-big {{
+    font-size: 24px;
+    font-weight: 800;
+  }}
+  .ratio-track {{
+    height: 8px;
+    border-radius: 4px;
+    background: var(--coral);
+    overflow: hidden;
+    margin-bottom: 8px;
+  }}
+  .ratio-fill {{
+    height: 100%;
+    background: var(--mint);
+  }}
 
-  /* Interactive Sortable Table */
-  .table-wrap {{
-    background: var(--surface);
+  /* Center Stage: 3 Columns (Left Sparklines | Center Orbital Ring | Right Top Settings) */
+  .stage {{
+    display: grid;
+    grid-template-columns: 270px 1fr 270px;
+    gap: 14px;
+    align-items: stretch;
+    margin-bottom: 12px;
+  }}
+  .spark-col {{
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }}
+  .spark-item {{
+    background: var(--panel-2);
     border: 1px solid var(--border);
-    border-radius: 8px;
-    overflow-x: auto;
+    border-radius: 6px;
+    padding: 9px 11px;
+  }}
+  .spark-head {{
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    margin-bottom: 4px;
+  }}
+  .ring-stage {{
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 360px;
+  }}
+  #ringCanvas {{
+    width: 100%;
+    max-width: 420px;
+    height: 340px;
+    display: block;
+  }}
+  .ring-controls {{
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-top: 6px;
+  }}
+  .ctrl-btn {{
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border-hi);
+    border-radius: 5px;
+    padding: 6px 12px;
+    min-height: 36px;
+    font-size: 11.5px;
+    font-weight: 600;
+  }}
+  .ctrl-btn:hover {{ border-color: var(--copper); color: var(--copper); }}
+
+  .feed-col {{
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }}
+  .feed-card {{
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 9px 11px;
+  }}
+  .feed-top {{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 3px;
+  }}
+  .feed-title {{ font-size: 12px; font-weight: 700; }}
+  .feed-mid {{ font-size: 15px; font-weight: 700; }}
+  .feed-sub {{ font-size: 10.5px; color: var(--muted); margin-top: 2px; }}
+  .pill {{
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-family: ui-monospace, monospace;
+  }}
+  .pill.mint {{ background: var(--mint-dim); color: var(--mint); }}
+  .pill.coral {{ background: var(--coral-dim); color: var(--coral); }}
+  .pill.copper {{ background: var(--copper-dim); color: var(--copper); }}
+
+  /* Bottom Split: Left Decision Log | Right Tabbed Charts & Sweep */
+  .bottom-row {{
+    display: grid;
+    grid-template-columns: 1fr 1.15fr;
+    gap: 12px;
+  }}
+  .log-list {{
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 320px;
+    overflow-y: auto;
+  }}
+  .log-line {{
+    display: grid;
+    grid-template-columns: 54px 1fr auto;
+    gap: 8px;
+    align-items: center;
+    font-size: 12px;
+    padding: 6px 8px;
+    background: var(--panel-2);
+    border-radius: 4px;
+    border: 1px solid var(--border);
+  }}
+  .log-msg {{ color: var(--text); }}
+
+  /* Interactive Tabs */
+  .tab-bar {{
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    margin-bottom: 12px;
+  }}
+  .tab-btn {{
+    background: var(--panel-2);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 8px 6px;
+    min-height: 40px;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }}
+  .tab-btn[aria-selected="true"] {{
+    background: var(--copper);
+    color: #0b0706;
+    border-color: var(--copper);
+  }}
+  .tab-pane {{ display: none; }}
+  .tab-pane.active {{ display: block; }}
+  .readout {{
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-bottom: 6px;
+    min-height: 18px;
+  }}
+
+  .table-scroll {{
+    max-height: 270px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
   }}
   table {{
     width: 100%;
     border-collapse: collapse;
-    font-size: 13px;
+    font-size: 12px;
   }}
   th, td {{
-    padding: 10px 14px;
+    padding: 7px 10px;
     border-bottom: 1px solid var(--border);
     text-align: left;
     white-space: nowrap;
   }}
   th {{
-    background: var(--surface-2);
+    background: var(--panel-2);
     color: var(--muted);
-    font-weight: 600;
+    position: sticky;
+    top: 0;
   }}
   th button.sort-btn {{
     background: none;
     border: none;
     color: inherit;
     font: inherit;
-    padding: 4px 0;
-    min-height: 36px;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
+    padding: 2px 0;
   }}
-  th button.sort-btn:hover {{ color: var(--text); }}
-  td.num, th.num-col {{ text-align: right; }}
-  tbody tr:hover {{ background: var(--surface-2); }}
-  .bar-cell {{
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    justify-content: flex-end;
-  }}
-  .mini-track {{
-    width: 68px;
-    height: 6px;
-    background: var(--grid);
-    border-radius: 3px;
-    overflow: hidden;
-    display: inline-block;
-  }}
-  .mini-fill {{
-    height: 100%;
-    display: block;
-    border-radius: 3px;
-  }}
-  .mini-fill.pos {{ background: var(--pass); }}
-  .mini-fill.neg {{ background: var(--fail); }}
+  th button.sort-btn:hover {{ color: var(--copper); }}
+  td.num, th.num {{ text-align: right; }}
 
   footer {{
-    max-width: 1200px;
-    margin: 0 auto;
-    padding: 0 24px 36px;
-    font-size: 12px;
+    margin-top: 16px;
+    text-align: center;
+    font-size: 11.5px;
     color: var(--muted);
   }}
 
-  @media (max-width: 860px) {{
-    .decision-split, .hist-grid {{ grid-template-columns: 1fr; }}
-    .key-strip {{ grid-template-columns: 1fr 1fr; }}
-    main {{ padding: 20px 16px 40px; }}
+  @media (max-width: 980px) {{
+    .summary-row, .stage, .bottom-row {{ grid-template-columns: 1fr; }}
+    .ring-stage {{ min-height: 290px; }}
   }}
 </style>
 </head>
 <body>
-<header class="masthead">
-  <div class="masthead-inner">
-    <div class="brand">
-      <span class="wordmark">nullgate</span>
-      <div class="meta-strip mono">
-        <span>{symbol} / {interval}</span>
-        <span>strategy: {strategy}</span>
-        <span>{bars} bars</span>
-        <span>computed in {elapsed} ms</span>
+<div class="desk">
+  <header class="topbar">
+    <div class="brand-block">
+      <div class="brand-mark mono" aria-hidden="true">NG</div>
+      <div>
+        <h1 class="mono"><span class="copper">NULLGATE</span> // VALIDATION DESK</h1>
+        <div class="brand-sub mono">4-GATE MONTE CARLO PERMUTATION ENGINE · {symbol} {interval} · {strategy}</div>
       </div>
     </div>
-    <button type="button" class="theme-btn" id="themeToggle" aria-label="Switch color theme">Light mode</button>
+    <div class="top-stats mono">
+      <div><span class="tstat-lbl">GATE 2 P-VAL</span><span class="tstat-val {g2_cls}">{g2_p:.4}</span></div>
+      <div><span class="tstat-lbl">OOS SHARPE</span><span class="tstat-val {g3_cls}">{g3_sharpe:.2}</span></div>
+      <div><span class="tstat-lbl">BARS</span><span class="tstat-val">{bars}</span></div>
+      <div><span class="tstat-lbl">RUNTIME</span><span class="tstat-val copper">{elapsed} ms</span></div>
+    </div>
+  </header>
+
+  <div class="ribbon mono" role="status">
+    <span class="ribbon-tag {verdict_cls}">{verdict_tag}</span>
+    <span>BEST IN-SAMPLE: {g1_best} ({g1_ret:+.1}%)</span>
+    <span>|</span>
+    <span>PLATEAU: {g1_plat:.0}% OF {g1_grid} SETTINGS</span>
+    <span>|</span>
+    <span>WALK-FORWARD: {g3_folds} FOLDS ({g3_ret:+.1}% OOS)</span>
   </div>
-</header>
 
-<main>
-  <section class="decision-split" aria-label="Validation verdict and gate funnel">
-    <div class="verdict-panel">
-      <div class="verdict-kicker {verdict_class}">{verdict_status}</div>
-      <h1>{symbol} {interval} ({strategy})</h1>
-      <p class="plain-copy">{plain_summary}</p>
-      <div class="key-strip">
-        <div>
-          <span class="kv-label">OOS Return</span>
-          <span class="kv-val mono {oos_ret_cls}">{g3_ret:+.2}%</span>
-        </div>
-        <div>
-          <span class="kv-label">OOS Sharpe</span>
-          <span class="kv-val mono">{g3_sharpe:.2}</span>
-        </div>
-        <div>
-          <span class="kv-label">Max Drawdown</span>
-          <span class="kv-val mono neg-txt">-{g3_dd:.1}%</span>
-        </div>
+  <section class="summary-row" aria-label="Primary metrics">
+    <div class="panel">
+      <div class="panel-kicker mono"><span>OUT-OF-SAMPLE WALK-FORWARD RETURN</span><span>{g3_bars} UNSEEN BARS</span></div>
+      <div class="hero-num mono {g3_ret_cls}">{g3_ret:+.2}%</div>
+      <div class="sub-bar mono">
+        <span>In-Sample Best: <strong class="copper">{g1_ret:+.2}%</strong></span>
+        <span>Max Drawdown: <strong class="coral">-{g3_dd:.1}%</strong></span>
       </div>
     </div>
-
-    <ol class="gate-funnel" aria-label="Four validation gates">
-      {gate_list}
-    </ol>
-  </section>
-
-  <section aria-label="Walk-forward out-of-sample equity curve">
-    <div class="sec-head">
-      <h2>Out-of-sample equity curve: how did it trade unseen data?</h2>
-      <span class="sec-note">{g3_bars} unseen bars across {g3_folds} rolling folds (dashed line = break-even)</span>
-    </div>
-    <div class="chart-frame">
-      <div class="chart-readout mono" id="eqReadout">Hover or tap across the chart to inspect bar-by-bar equity.</div>
-      {eq_svg}
+    <div class="panel">
+      <div class="panel-kicker mono"><span>4-GATE SURVIVAL RATIO</span><span>STRICT SEQUENTIAL FILTER</span></div>
+      <div class="gate-split-nums mono">
+        <div><span class="split-big mint">{gates_passed}</span> <span style="font-size:12px;color:var(--muted)">PASSED</span></div>
+        <div><span class="split-big coral">{gates_failed}</span> <span style="font-size:12px;color:var(--muted)">FAILED</span></div>
+      </div>
+      <div class="ratio-track" aria-hidden="true"><div class="ratio-fill" style="width:{pass_bar_pct:.1}%"></div></div>
+      <div class="sub-bar mono">
+        <span>Gate 2: {g2_beat}/{g2_n} random beat real</span>
+        <span>Gate 4: {g4_beat}/{g4_n} random beat OOS</span>
+      </div>
     </div>
   </section>
 
-  <section aria-label="Monte Carlo permutation histograms">
-    <div class="sec-head">
-      <h2>Permutation tests: did the strategy beat random noise?</h2>
-      <span class="sec-note">Grey bars = random shuffled charts. Amber line = real strategy score (further right is better).</span>
+  <section class="panel" style="margin-bottom:12px;" aria-label="Permutation ring and gate telemetry">
+    <div class="panel-kicker mono">
+      <span>PERMUTATION RING · {g2_n} IN-SAMPLE PATHS · {g4_n} WALK-FORWARD PATHS</span>
+      <span class="{verdict_cls}">{verdict_tag}</span>
     </div>
-    <div class="hist-grid">
-      <div class="chart-frame">
-        <div class="sec-head" style="margin-bottom:6px;">
-          <h3 style="margin:0;font-size:14px;">Gate 2: {g2_n} In-Sample Shuffles</h3>
-          <span class="mono" style="font-size:12.5px;color:var(--accent);">p = {g2_p:.4}</span>
+    <div class="stage">
+      <div class="spark-col">
+        <div class="spark-item">
+          <div class="spark-head mono"><span>01 IN-SAMPLE PLATEAU</span><span class="{g1_cls}">Sharpe {g1_sharpe:.2}</span></div>
+          {spark_g1}
         </div>
+        <div class="spark-item">
+          <div class="spark-head mono"><span>02 IN-SAMPLE PERM</span><span class="{g2_cls}">p = {g2_p:.4}</span></div>
+          {spark_g2}
+        </div>
+        <div class="spark-item">
+          <div class="spark-head mono"><span>03 WALK-FORWARD OOS</span><span class="{g3_cls}">{g3_ret:+.1}%</span></div>
+          {spark_g3}
+        </div>
+        <div class="spark-item">
+          <div class="spark-head mono"><span>04 WF PERMUTATION</span><span class="{g4_cls}">p = {g4_p:.4}</span></div>
+          {spark_g4}
+        </div>
+      </div>
+
+      <div class="ring-stage">
+        <canvas id="ringCanvas" width="420" height="340" role="img" aria-label="Monte Carlo permutation orbital field showing real strategy score against random shuffled paths"></canvas>
+        <div class="ring-controls">
+          <button type="button" class="ctrl-btn mono" id="toggleRingBtn">Pause Orbit</button>
+          <span class="mono" style="font-size:11px;color:var(--muted);">Each strand = real Monte Carlo shuffle</span>
+        </div>
+      </div>
+
+      <div class="feed-col">
+        <div class="panel-kicker mono" style="margin-bottom:2px;"><span>TOP PARAMETER CANDIDATES</span></div>
+        {right_cards}
+      </div>
+    </div>
+  </section>
+
+  <section class="bottom-row" aria-label="Decision log and interactive charts">
+    <div class="panel">
+      <div class="panel-kicker mono"><span>DECISION LOG · NULLGATE ENGINE</span><span>DETERMINISTIC AUDIT</span></div>
+      <ul class="log-list mono">
+        {decision_log}
+      </ul>
+    </div>
+
+    <div class="panel">
+      <div class="tab-bar" role="tablist" aria-label="Detailed analysis views">
+        <button type="button" class="tab-btn mono" role="tab" aria-selected="true" data-tab="pane-eq">EQUITY</button>
+        <button type="button" class="tab-btn mono" role="tab" aria-selected="false" data-tab="pane-g2">GATE 2</button>
+        <button type="button" class="tab-btn mono" role="tab" aria-selected="false" data-tab="pane-g4">GATE 4</button>
+        <button type="button" class="tab-btn mono" role="tab" aria-selected="false" data-tab="pane-sweep">SWEEP</button>
+      </div>
+
+      <div id="pane-eq" class="tab-pane active" role="tabpanel">
+        <div class="readout mono" id="eqReadout">Hover across the equity curve to inspect out-of-sample return at any bar.</div>
+        {eq_svg}
+      </div>
+
+      <div id="pane-g2" class="tab-pane" role="tabpanel">
+        <div class="readout mono">Gate 2 ({g2_n} shuffles): copper line = real Sharpe ({g1_sharpe:.2}). Pass requires p &lt; 0.01.</div>
         {g2_hist}
-        <p class="hist-caption">{g2_interp}</p>
       </div>
-      <div class="chart-frame">
-        <div class="sec-head" style="margin-bottom:6px;">
-          <h3 style="margin:0;font-size:14px;">Gate 4: {g4_n} Walk-Forward Shuffles</h3>
-          <span class="mono" style="font-size:12.5px;color:var(--accent);">p = {g4_p:.4}</span>
-        </div>
+
+      <div id="pane-g4" class="tab-pane" role="tabpanel">
+        <div class="readout mono">Gate 4 ({g4_n} WF shuffles): copper line = real OOS Sharpe ({g3_sharpe:.2}). Pass requires p &lt; {g4_thresh:.2}.</div>
         {g4_hist}
-        <p class="hist-caption">{g4_interp}</p>
+      </div>
+
+      <div id="pane-sweep" class="tab-pane" role="tabpanel">
+        <div class="readout mono">Click any column header to sort tested settings.</div>
+        <div class="table-scroll">
+          <table id="sweepTable">
+            <thead>
+              <tr>
+                <th>Params</th>
+                <th class="num"><button type="button" class="sort-btn" data-key="ret">Return</button></th>
+                <th class="num"><button type="button" class="sort-btn" data-key="sharpe">Sharpe</button></th>
+                <th class="num"><button type="button" class="sort-btn" data-key="pf">PF</button></th>
+                <th class="num"><button type="button" class="sort-btn" data-key="dd">MaxDD</button></th>
+                <th class="num"><button type="button" class="sort-btn" data-key="trades">Trades</button></th>
+              </tr>
+            </thead>
+            <tbody>{sweep_rows}</tbody>
+          </table>
+        </div>
       </div>
     </div>
   </section>
 
-  <section aria-label="Parameter sweep table">
-    <div class="sec-head">
-      <h2>Parameter sweep: stable plateau or lucky spike?</h2>
-      <span class="sec-note">Click any column header to sort. Real edges hold up across neighboring settings.</span>
-    </div>
-    <div class="table-wrap">
-      <table id="sweepTable">
-        <thead>
-          <tr>
-            <th>Parameters</th>
-            <th class="num-col"><button type="button" class="sort-btn" data-key="ret">Return</button></th>
-            <th class="num-col"><button type="button" class="sort-btn" data-key="sharpe">Sharpe</button></th>
-            <th class="num-col"><button type="button" class="sort-btn" data-key="pf">Profit Factor</button></th>
-            <th class="num-col"><button type="button" class="sort-btn" data-key="dd">Max DD</button></th>
-            <th class="num-col"><button type="button" class="sort-btn" data-key="trades">Trades</button></th>
-          </tr>
-        </thead>
-        <tbody>{sweep_rows}</tbody>
-      </table>
-    </div>
-  </section>
-</main>
-
-<footer>
-  Generated deterministically by nullgate (parallel Rust + Rayon). Research and simulation output only; not financial advice.
-</footer>
+  <footer class="mono">
+    NULLGATE v0.1 · Deterministic Rust + Rayon Statistical Validation · Research &amp; simulation only, not financial advice.
+  </footer>
+</div>
 
 <script>
 (function() {{
-  // 1. Working Light/Dark theme toggle
-  var btn = document.getElementById('themeToggle');
-  btn.addEventListener('click', function() {{
-    var root = document.documentElement;
-    var isDark = root.getAttribute('data-theme') === 'dark';
-    root.setAttribute('data-theme', isDark ? 'light' : 'dark');
-    btn.textContent = isDark ? 'Dark mode' : 'Light mode';
+  // 1. Tab switching
+  var tabs = document.querySelectorAll('.tab-btn');
+  var panes = document.querySelectorAll('.tab-pane');
+  tabs.forEach(function(btn) {{
+    btn.addEventListener('click', function() {{
+      var target = btn.getAttribute('data-tab');
+      tabs.forEach(function(b) {{ b.setAttribute('aria-selected', b === btn ? 'true' : 'false'); }});
+      panes.forEach(function(p) {{ p.classList.toggle('active', p.id === target); }});
+    }});
   }});
 
-  // 2. Interactive equity crosshair readout
+  // 2. Interactive equity hover crosshair
   var eqData = {eq_json};
   var eqSvg = document.getElementById('eqSvg');
   var readout = document.getElementById('eqReadout');
@@ -615,34 +673,33 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
   if (eqSvg && eqData.length > 1) {{
     eqSvg.addEventListener('mousemove', function(e) {{
       var rect = eqSvg.getBoundingClientRect();
-      var padL = 54, padR = 16, vbW = 760;
+      var padL = 50, padR = 14, vbW = 580;
       var relX = ((e.clientX - rect.left) / rect.width) * vbW;
       var t = Math.max(0, Math.min(1, (relX - padL) / (vbW - padL - padR)));
       var idx = Math.round(t * (eqData.length - 1));
       var pct = (eqData[idx] - 1.0) * 100.0;
-      var sign = pct >= 0 ? '+' : '';
-      readout.textContent = 'Bar ' + idx + ' / ' + (eqData.length - 1) + '   |   Cumulative OOS return: ' + sign + pct.toFixed(2) + '%';
+      readout.textContent = 'Bar ' + idx + ' / ' + (eqData.length - 1) + '  |  OOS Return: ' + (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%';
       if (cross) {{
         var cx = padL + t * (vbW - padL - padR);
         cross.setAttribute('x1', cx.toFixed(1));
         cross.setAttribute('x2', cx.toFixed(1));
-        cross.setAttribute('opacity', '0.75');
+        cross.setAttribute('opacity', '0.85');
       }}
     }});
     eqSvg.addEventListener('mouseleave', function() {{
-      readout.textContent = 'Hover or tap across the chart to inspect bar-by-bar equity.';
+      readout.textContent = 'Hover across the equity curve to inspect out-of-sample return at any bar.';
       if (cross) cross.setAttribute('opacity', '0');
     }});
   }}
 
-  // 3. Interactive column sorting on Parameter Sweep table
+  // 3. Sortable sweep table
   var tbody = document.querySelector('#sweepTable tbody');
   var sortState = {{ key: 'sharpe', asc: false }};
   document.querySelectorAll('.sort-btn').forEach(function(b) {{
     b.addEventListener('click', function() {{
       var key = b.getAttribute('data-key');
-      if (sortState.key === key) {{ sortState.asc = !sortState.asc; }}
-      else {{ sortState.key = key; sortState.asc = false; }}
+      sortState.asc = (sortState.key === key) ? !sortState.asc : false;
+      sortState.key = key;
       var rows = Array.from(tbody.querySelectorAll('tr'));
       rows.sort(function(a, c) {{
         var va = parseFloat(a.getAttribute('data-' + key)) || 0;
@@ -652,6 +709,101 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
       rows.forEach(function(r) {{ tbody.appendChild(r); }});
     }});
   }});
+
+  // 4. Data-driven Permutation Orbital Ring on HTML5 Canvas (respects prefers-reduced-motion + Pause button)
+  var canvas = document.getElementById('ringCanvas');
+  var toggleBtn = document.getElementById('toggleRingBtn');
+  if (canvas && canvas.getContext) {{
+    var ctx = canvas.getContext('2d');
+    var perms = {ring_json};
+    var realSharpe = {g1_sharpe:.4};
+    var overallPassed = {overall_passed};
+    var symbol = "{symbol}";
+    var verdictLabel = overallPassed ? "EDGE VERIFIED" : "NOISE KILLED";
+    var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var running = !reduced;
+    var phase = 0;
+
+    if (!running && toggleBtn) toggleBtn.textContent = 'Play Orbit';
+    if (toggleBtn) {{
+      toggleBtn.addEventListener('click', function() {{
+        running = !running;
+        toggleBtn.textContent = running ? 'Pause Orbit' : 'Play Orbit';
+        if (running) requestAnimationFrame(draw);
+      }});
+    }}
+
+    function draw() {{
+      var w = canvas.width, h = canvas.height;
+      var cx = w / 2, cy = h / 2;
+      ctx.clearRect(0, 0, w, h);
+
+      // Outer subtle orbit guide
+      ctx.strokeStyle = 'rgba(232, 115, 74, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 134, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Draw each real Monte Carlo permutation as an orbital strand
+      var count = Math.max(1, perms.length);
+      for (var i = 0; i < count; i++) {{
+        var s = perms[i];
+        var angle = (i / count) * Math.PI * 2 + phase * (0.25 + (i % 5) * 0.04);
+        var beatReal = s >= realSharpe;
+        var rBase = 92 + ((i * 17) % 34);
+        var x1 = cx + Math.cos(angle) * (rBase - 14);
+        var y1 = cy + Math.sin(angle) * (rBase - 14) * 0.88;
+        var x2 = cx + Math.cos(angle + 0.35) * (rBase + 10);
+        var y2 = cy + Math.sin(angle + 0.35) * (rBase + 10) * 0.88;
+
+        ctx.strokeStyle = beatReal ? 'rgba(255, 92, 108, 0.34)' : 'rgba(46, 229, 157, 0.28)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.quadraticCurveTo(
+          cx + Math.cos(angle + 0.18) * (rBase + 18),
+          cy + Math.sin(angle + 0.18) * (rBase + 18) * 0.88,
+          x2, y2
+        );
+        ctx.stroke();
+      }}
+
+      // Inner core
+      var grad = ctx.createRadialGradient(cx, cy, 8, cx, cy, 62);
+      grad.addColorStop(0, overallPassed ? 'rgba(46, 229, 157, 0.28)' : 'rgba(232, 115, 74, 0.28)');
+      grad.addColorStop(1, 'rgba(11, 7, 6, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 62, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#120c0a';
+      ctx.strokeStyle = overallPassed ? '#2ee59d' : '#e8734a';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 50, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#f3ece7';
+      ctx.font = '700 13px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(symbol + ' · NG', cx, cy - 6);
+      ctx.fillStyle = overallPassed ? '#2ee59d' : '#ff5c6c';
+      ctx.font = '700 11px ui-monospace, monospace';
+      ctx.fillText(verdictLabel, cx, cy + 12);
+      ctx.fillStyle = '#9a867c';
+      ctx.font = '10px ui-monospace, monospace';
+      ctx.fillText('p=' + {g2_p:.4}.toFixed(4), cx, cy + 27);
+
+      if (running) {{
+        phase += 0.004;
+        requestAnimationFrame(draw);
+      }}
+    }}
+    draw();
+  }}
 }})();
 </script>
 </body>
@@ -661,91 +813,152 @@ pub fn write_html_report(report: &ValidationReport, path: &Path) -> Result<()> {
         strategy = report.strategy,
         bars = report.total_bars,
         elapsed = report.total_elapsed_ms,
-        verdict_class = verdict_class,
-        verdict_status = verdict_status,
-        plain_summary = plain_summary,
-        oos_ret_cls = if report.gate3.oos_metrics.total_return_pct >= 0.0 {
-            "pos-txt"
+        verdict_tag = verdict_tag,
+        verdict_cls = verdict_cls,
+        g1_cls = if report.gate1.passed { "mint" } else { "coral" },
+        g2_cls = if report.gate2.passed { "mint" } else { "coral" },
+        g3_cls = if report.gate3.passed { "mint" } else { "coral" },
+        g4_cls = if report.gate4.passed { "mint" } else { "coral" },
+        g3_ret_cls = if report.gate3.oos_metrics.total_return_pct >= 0.0 {
+            "mint"
         } else {
-            "neg-txt"
+            "coral"
         },
-        g3_ret = report.gate3.oos_metrics.total_return_pct,
+        g1_best = report.gate1.best_params,
+        g1_ret = report.gate1.best_metrics.total_return_pct,
+        g1_sharpe = report.gate1.best_metrics.sharpe,
+        g1_plat = report.gate1.plateau_ratio * 100.0,
+        g1_grid = report.gate1.grid_size,
+        g2_p = report.gate2.p_value,
+        g2_beat = report.gate2.beaten_count,
+        g2_n = report.gate2.permutations,
         g3_sharpe = report.gate3.oos_metrics.sharpe,
+        g3_ret = report.gate3.oos_metrics.total_return_pct,
         g3_dd = report.gate3.oos_metrics.max_drawdown_pct,
         g3_bars = report.gate3.oos_bars,
         g3_folds = report.gate3.folds,
-        gate_list = gate_list,
-        eq_svg = eq_svg,
-        g2_n = report.gate2.permutations,
-        g2_p = report.gate2.p_value,
-        g2_hist = g2_hist,
-        g2_interp = g2_interp,
-        g4_n = report.gate4.permutations,
         g4_p = report.gate4.p_value,
+        g4_beat = report.gate4.beaten_count,
+        g4_n = report.gate4.permutations,
+        g4_thresh = report.gate4.threshold_p,
+        gates_passed = gates_passed,
+        gates_failed = 4 - gates_passed,
+        pass_bar_pct = pass_bar_pct,
+        spark_g1 = spark_g1,
+        spark_g2 = spark_g2,
+        spark_g3 = spark_g3,
+        spark_g4 = spark_g4,
+        right_cards = right_cards,
+        decision_log = decision_log,
+        eq_svg = eq_svg,
+        g2_hist = g2_hist,
         g4_hist = g4_hist,
-        g4_interp = g4_interp,
         sweep_rows = sweep_rows,
+        ring_json = ring_json,
         eq_json = eq_json,
+        overall_passed = if report.overall_passed { "true" } else { "false" },
     );
 
     fs::write(path, html)?;
     Ok(())
 }
 
-fn build_plain_english_summary(report: &ValidationReport) -> String {
-    if report.overall_passed {
+fn build_decision_log(report: &ValidationReport) -> String {
+    let item = |tag: &str, cls: &str, msg: String, right: String| -> String {
         format!(
-            "This strategy passed all 4 statistical gates on {} {} ({} bars). It held up across {} unseen walk-forward folds with {:+.1}% return and beat {:.1}% of random price shuffles. Next step: run 2 weeks of live paper trading before risking capital.",
-            report.symbol,
-            report.interval,
-            report.total_bars,
-            report.gate3.folds,
-            report.gate3.oos_metrics.total_return_pct,
-            (1.0 - report.gate2.p_value) * 100.0
+            "<li class='log-line'>\
+               <span class='pill {cls}'>{tag}</span>\
+               <span class='log-msg'>{msg}</span>\
+               <span class='{cls}'>{right}</span>\
+             </li>\n"
         )
-    } else if !report.gate2.passed {
+    };
+
+    let mut out = String::new();
+    out.push_str(&item(
+        "DATA",
+        "copper",
         format!(
-            "Do not trade this setup. Across {} randomly shuffled price paths, {} beat the real strategy (p = {:.4}). Even though the top setting returned {:+.1}% in-sample, the result is indistinguishable from coin-flip noise.",
-            report.gate2.permutations,
-            report.gate2.beaten_count,
-            report.gate2.p_value,
-            report.gate1.best_metrics.total_return_pct
-        )
-    } else if !report.gate1.passed {
-        format!(
-            "Rejected at Gate 1: {}. A viable strategy must show strong risk-adjusted returns across a wide plateau of neighboring settings.",
-            report.gate1.reason
-        )
-    } else {
-        format!(
-            "The strategy looked promising in-sample, but failed out-of-sample walk-forward validation (OOS Sharpe {:.2}, Gate 4 p = {:.4}). Do not deploy.",
-            report.gate3.oos_metrics.sharpe, report.gate4.p_value
-        )
+            "Loaded {} bars of {} ({}) for {} strategy",
+            report.total_bars, report.symbol, report.interval, report.strategy
+        ),
+        "OK".to_string(),
+    ));
+    out.push_str(&item(
+        "GATE1",
+        if report.gate1.passed { "mint" } else { "coral" },
+        report.gate1.reason.clone(),
+        format!("S {:.2}", report.gate1.best_metrics.sharpe),
+    ));
+    out.push_str(&item(
+        "GATE2",
+        if report.gate2.passed { "mint" } else { "coral" },
+        report.gate2.reason.clone(),
+        format!("p={:.4}", report.gate2.p_value),
+    ));
+    out.push_str(&item(
+        "GATE3",
+        if report.gate3.passed { "mint" } else { "coral" },
+        report.gate3.reason.clone(),
+        format!("{:+.1}%", report.gate3.oos_metrics.total_return_pct),
+    ));
+    out.push_str(&item(
+        "GATE4",
+        if report.gate4.passed { "mint" } else { "coral" },
+        report.gate4.reason.clone(),
+        format!("p={:.4}", report.gate4.p_value),
+    ));
+    out.push_str(&item(
+        "FINAL",
+        if report.overall_passed { "mint" } else { "coral" },
+        report.verdict.clone(),
+        format!("{}ms", report.total_elapsed_ms),
+    ));
+    out
+}
+
+fn build_sparkline_svg(values: &[f64], positive: bool) -> String {
+    if values.len() < 2 {
+        return "<svg viewBox='0 0 220 34' width='100%' height='34'></svg>".to_string();
     }
+    let min_v = values.iter().copied().fold(f64::INFINITY, f64::min);
+    let max_v = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let span = (max_v - min_v).max(1e-6);
+    let step = (values.len() / 60).max(1);
+    let mut pts = String::new();
+    for (i, &v) in values.iter().enumerate().step_by(step) {
+        let x = 4.0 + (i as f64 / (values.len() - 1) as f64) * 212.0;
+        let y = 4.0 + (1.0 - (v - min_v) / span) * 26.0;
+        pts.push_str(&format!("{x:.1},{y:.1} "));
+    }
+    let stroke = if positive { "#2ee59d" } else { "#e8734a" };
+    format!(
+        "<svg viewBox='0 0 220 34' width='100%' height='34' aria-hidden='true' xmlns='http://www.w3.org/2000/svg'>\
+         <polyline fill='none' stroke='{stroke}' stroke-width='1.6' points='{pts}' />\
+         </svg>"
+    )
 }
 
 fn build_equity_svg(curve: &[f64]) -> String {
     if curve.len() < 2 {
-        return "<p class='sec-note'>Insufficient out-of-sample data to plot an equity curve.</p>"
-            .to_string();
+        return "<p class='readout'>Insufficient out-of-sample data.</p>".to_string();
     }
-    let w = 760.0_f64;
+    let w = 580.0_f64;
     let h = 230.0_f64;
-    let pad_l = 54.0_f64;
-    let pad_r = 16.0_f64;
-    let pad_t = 14.0_f64;
-    let pad_b = 26.0_f64;
+    let pad_l = 50.0_f64;
+    let pad_r = 14.0_f64;
+    let pad_t = 12.0_f64;
+    let pad_b = 24.0_f64;
     let plot_w = w - pad_l - pad_r;
     let plot_h = h - pad_t - pad_b;
 
     let min_v = curve.iter().copied().fold(f64::INFINITY, f64::min).min(0.95);
     let max_v = curve.iter().copied().fold(f64::NEG_INFINITY, f64::max).max(1.05);
     let span = (max_v - min_v).max(1e-6);
-
     let y_of = |v: f64| pad_t + (1.0 - (v - min_v) / span) * plot_h;
     let base_y = y_of(1.0);
 
-    let step = (curve.len() / 260).max(1);
+    let step = (curve.len() / 220).max(1);
     let mut pts = String::new();
     let mut last_x = pad_l;
     for (i, &val) in curve.iter().enumerate().step_by(step) {
@@ -754,83 +967,58 @@ fn build_equity_svg(curve: &[f64]) -> String {
         pts.push_str(&format!("{x:.1},{y:.1} "));
         last_x = x;
     }
-    if (curve.len() - 1) % step != 0 {
-        let x = pad_l + plot_w;
-        let y = y_of(*curve.last().unwrap_or(&1.0));
-        pts.push_str(&format!("{x:.1},{y:.1} "));
-        last_x = x;
-    }
-
     let area_pts = format!("{pad_l:.1},{base_y:.1} {pts}{last_x:.1},{base_y:.1}");
-    let end_color = if *curve.last().unwrap_or(&1.0) >= 1.0 {
-        "var(--pass)"
+    let is_up = *curve.last().unwrap_or(&1.0) >= 1.0;
+    let stroke = if is_up { "#2ee59d" } else { "#ff5c6c" };
+    let fill = if is_up {
+        "rgba(46,229,157,0.12)"
     } else {
-        "var(--fail)"
-    };
-    let fill_color = if *curve.last().unwrap_or(&1.0) >= 1.0 {
-        "var(--pass-bg)"
-    } else {
-        "var(--fail-bg)"
+        "rgba(255,92,108,0.12)"
     };
 
-    // 4 horizontal gridlines with % return labels
     let mut grid = String::new();
     for k in 0..=3 {
-        let frac = k as f64 / 3.0;
-        let v = max_v - frac * span;
+        let v = max_v - (k as f64 / 3.0) * span;
         let y = y_of(v);
         let pct = (v - 1.0) * 100.0;
         grid.push_str(&format!(
-            "<line x1='{pad_l}' y1='{y:.1}' x2='{x2}' y2='{y:.1}' stroke='var(--grid)' stroke-width='1' />\
-             <text x='{tx}' y='{ty:.1}' fill='var(--muted)' font-size='10.5' font-family='ui-monospace,monospace' text-anchor='end'>{pct:+.0}%</text>",
+            "<line x1='{pad_l}' y1='{y:.1}' x2='{x2}' y2='{y:.1}' stroke='#2c1e19' stroke-width='1' />\
+             <text x='{tx}' y='{ty:.1}' fill='#9a867c' font-size='10' font-family='ui-monospace,monospace' text-anchor='end'>{pct:+.0}%</text>",
             x2 = w - pad_r,
-            tx = pad_l - 8.0,
+            tx = pad_l - 6.0,
             ty = y + 3.5
         ));
     }
 
     format!(
-        "<svg id='eqSvg' viewBox='0 0 {w} {h}' width='100%' height='230' role='img' aria-label='Out-of-sample equity curve' xmlns='http://www.w3.org/2000/svg'>\
+        "<svg id='eqSvg' viewBox='0 0 {w} {h}' width='100%' height='230' role='img' aria-label='Walk-forward equity curve' xmlns='http://www.w3.org/2000/svg'>\
          {grid}\
-         <line x1='{pad_l}' y1='{base_y:.1}' x2='{x2}' y2='{base_y:.1}' stroke='var(--muted)' stroke-opacity='0.5' stroke-dasharray='4 4' />\
-         <polygon points='{area_pts}' fill='{fill_color}' />\
-         <polyline fill='none' stroke='{end_color}' stroke-width='2' points='{pts}' />\
-         <line id='eqCross' x1='{pad_l}' y1='{pad_t}' x2='{pad_l}' y2='{yb}' stroke='var(--accent)' stroke-width='1.2' opacity='0' />\
-         <text x='{pad_l}' y='{xl}' fill='var(--muted)' font-size='10.5' font-family='ui-monospace,monospace'>Bar 0</text>\
-         <text x='{x2}' y='{xl}' fill='var(--muted)' font-size='10.5' font-family='ui-monospace,monospace' text-anchor='end'>Bar {last_bar}</text>\
+         <line x1='{pad_l}' y1='{base_y:.1}' x2='{x2}' y2='{base_y:.1}' stroke='#9a867c' stroke-opacity='0.5' stroke-dasharray='4 4' />\
+         <polygon points='{area_pts}' fill='{fill}' />\
+         <polyline fill='none' stroke='{stroke}' stroke-width='2' points='{pts}' />\
+         <line id='eqCross' x1='{pad_l}' y1='{pad_t}' x2='{pad_l}' y2='{yb}' stroke='#e8734a' stroke-width='1.2' opacity='0' />\
          </svg>",
         x2 = w - pad_r,
-        yb = h - pad_b,
-        xl = h - 6.0,
-        last_bar = curve.len() - 1
+        yb = h - pad_b
     )
 }
 
-fn build_histogram_svg(samples: &[f64], real_val: f64, label: &str) -> String {
+fn build_histogram_svg(samples: &[f64], real_val: f64) -> String {
     let valid: Vec<f64> = samples.iter().copied().filter(|v| v.is_finite()).collect();
     if valid.is_empty() {
-        return "<p class='sec-note'>No permutation samples available.</p>".to_string();
+        return "<p class='readout'>No permutation samples.</p>".to_string();
     }
-
-    let w = 520.0_f64;
-    let h = 195.0_f64;
+    let w = 560.0_f64;
+    let h = 230.0_f64;
     let pad_l = 16.0_f64;
     let pad_r = 16.0_f64;
-    let pad_t = 22.0_f64;
+    let pad_t = 24.0_f64;
     let pad_b = 26.0_f64;
     let plot_w = w - pad_l - pad_r;
     let plot_h = h - pad_t - pad_b;
 
-    let min_v = valid
-        .iter()
-        .copied()
-        .fold(f64::INFINITY, f64::min)
-        .min(real_val);
-    let max_v = valid
-        .iter()
-        .copied()
-        .fold(f64::NEG_INFINITY, f64::max)
-        .max(real_val);
+    let min_v = valid.iter().copied().fold(f64::INFINITY, f64::min).min(real_val);
+    let max_v = valid.iter().copied().fold(f64::NEG_INFINITY, f64::max).max(real_val);
     let span = (max_v - min_v).max(1e-6);
 
     let bins = 24usize;
@@ -848,13 +1036,13 @@ fn build_histogram_svg(samples: &[f64], real_val: f64, label: &str) -> String {
         let x = pad_l + i as f64 * bar_w;
         let y = pad_t + (plot_h - bh);
         bars.push_str(&format!(
-            "<rect x='{x:.1}' y='{y:.1}' width='{bw:.1}' height='{bh:.1}' fill='var(--hist)' fill-opacity='0.65' rx='1.5' />",
+            "<rect x='{x:.1}' y='{y:.1}' width='{bw:.1}' height='{bh:.1}' fill='#4a3026' rx='1.5' />",
             bw = (bar_w - 2.0).max(1.0)
         ));
     }
 
     let real_x = pad_l + ((real_val - min_v) / span) * plot_w;
-    let label_anchor = if real_x > w * 0.78 {
+    let anchor = if real_x > w * 0.78 {
         "end"
     } else if real_x < w * 0.22 {
         "start"
@@ -863,14 +1051,14 @@ fn build_histogram_svg(samples: &[f64], real_val: f64, label: &str) -> String {
     };
 
     format!(
-        "<svg viewBox='0 0 {w} {h}' width='100%' height='195' role='img' aria-label='{label} permutation histogram' xmlns='http://www.w3.org/2000/svg'>\
-         <line x1='{pad_l}' y1='{yb}' x2='{x2}' y2='{yb}' stroke='var(--border)' stroke-width='1' />\
+        "<svg viewBox='0 0 {w} {h}' width='100%' height='230' role='img' aria-label='Monte Carlo permutation histogram' xmlns='http://www.w3.org/2000/svg'>\
+         <line x1='{pad_l}' y1='{yb}' x2='{x2}' y2='{yb}' stroke='#2c1e19' stroke-width='1' />\
          {bars}\
-         <line x1='{real_x:.1}' y1='{pad_t}' x2='{real_x:.1}' y2='{yb}' stroke='var(--accent)' stroke-width='2.2' />\
-         <text x='{real_x:.1}' y='14' fill='var(--accent)' font-size='11' font-weight='700' font-family='ui-monospace,monospace' text-anchor='{label_anchor}'>REAL ({real_val:.2})</text>\
-         <text x='{pad_l}' y='{xl}' fill='var(--muted)' font-size='10.5' font-family='ui-monospace,monospace'>{min_v:.2}</text>\
-         <text x='{xm:.1}' y='{xl}' fill='var(--muted)' font-size='10.5' font-family='ui-monospace,monospace' text-anchor='middle'>Sharpe</text>\
-         <text x='{x2}' y='{xl}' fill='var(--muted)' font-size='10.5' font-family='ui-monospace,monospace' text-anchor='end'>{max_v:.2}</text>\
+         <line x1='{real_x:.1}' y1='{pad_t}' x2='{real_x:.1}' y2='{yb}' stroke='#e8734a' stroke-width='2.4' />\
+         <text x='{real_x:.1}' y='15' fill='#e8734a' font-size='11' font-weight='700' font-family='ui-monospace,monospace' text-anchor='{anchor}'>REAL ({real_val:.2})</text>\
+         <text x='{pad_l}' y='{xl}' fill='#9a867c' font-size='10.5' font-family='ui-monospace,monospace'>{min_v:.2}</text>\
+         <text x='{xm:.1}' y='{xl}' fill='#9a867c' font-size='10.5' font-family='ui-monospace,monospace' text-anchor='middle'>Sharpe</text>\
+         <text x='{x2}' y='{xl}' fill='#9a867c' font-size='10.5' font-family='ui-monospace,monospace' text-anchor='end'>{max_v:.2}</text>\
          </svg>",
         x2 = w - pad_r,
         yb = h - pad_b,
